@@ -303,6 +303,43 @@ func (r *run) hadItem(p PlayerID, defID string) bool {
 	return false
 }
 
+// GrantableBonus is the list approved in the rules. These bonuses do not
+// need a roll hook to initialize them.
+func GrantableBonus(defID string) bool {
+	return defID == "reroll" || defID == "parachute"
+}
+
+func (e *Engine) GrantBonus(s *State, judge, player PlayerID, defID string) (*Item, error) {
+	r := e.on(s)
+	if err := r.requireJudge(judge); err != nil {
+		return nil, err
+	}
+	d := e.cat.Def(defID)
+	if d == nil || d.Kind != KindBonus || !GrantableBonus(defID) {
+		return nil, fmt.Errorf("%w: этот бонус нельзя выдать", ErrBadInput)
+	}
+	if s.Player(player) == nil {
+		return nil, ErrUnknownPlayer
+	}
+	weight := d.Weight
+	if w, ok := s.Settings.Weights[defID]; ok {
+		weight = w
+	}
+	if s.Settings.Disabled[defID] || weight <= 0 || (d.OncePerPlayer && r.hadItem(player, defID)) {
+		return nil, fmt.Errorf("%w: бонус недоступен", ErrNotAllowed)
+	}
+	it := &Item{ID: s.id(), Seq: s.seq(), DefID: defID, Player: player, Placement: PlacePocket}
+	s.Items = append(s.Items, it)
+	return it, nil
+}
+
+// ReviseReport invalidates decisions prepared before a pending report was edited.
+func (s *State) ReviseReport(pt *Playthrough) {
+	if !pt.Confirmed {
+		pt.Revision = s.seq()
+	}
+}
+
 // gameWheel is the shared pool minus games the player already finished
 // (since their last wheel reset), narrowed by the turn's items.
 func (r *run) gameWheel(t *Turn) ([]Sector, error) {
@@ -596,7 +633,7 @@ func (e *Engine) Choose(s *State, actor PlayerID, stepID, choice int64) error {
 // --- finishing a game and the judge ------------------------------------------------
 
 // FinishGame records the outcome of the actor's current game.
-func (e *Engine) FinishGame(s *State, actor PlayerID, stepID int64, outcome Outcome, hours float64, proof string) error {
+func (e *Engine) FinishGame(s *State, actor PlayerID, stepID int64, outcome Outcome, hours float64) error {
 	r := e.on(s)
 	t, st, err := r.currentStep(actor, stepID)
 	if err != nil {
@@ -612,9 +649,10 @@ func (e *Engine) FinishGame(s *State, actor PlayerID, stepID int64, outcome Outc
 		return err
 	}
 	pt := s.Playthrough(t.Playthrough)
-	pt.Outcome, pt.Hours, pt.Proof = outcome, hours, strings.TrimSpace(proof)
+	pt.Outcome, pt.Hours = outcome, hours
 	pt.Rejected, pt.RejectReason = false, ""
 	r.finishStep(st)
+	pt.Revision = st.DoneSeq
 	return nil
 }
 
@@ -656,7 +694,8 @@ func (e *Engine) ConfirmGame(s *State, actor PlayerID, playthroughID int64, acce
 	}
 	t := s.Turn(pt.TurnID)
 	if !accept {
-		pt.Outcome, pt.Hours, pt.Proof = OutcomeNone, 0, ""
+		pt.Outcome, pt.Hours = OutcomeNone, 0
+		pt.Rating, pt.EffectsSnapshot = nil, nil
 		pt.Rejected, pt.RejectReason = true, reason
 		for _, st := range t.Steps {
 			if st.Kind == StepPlay {
@@ -678,6 +717,23 @@ func (e *Engine) ConfirmGame(s *State, actor PlayerID, playthroughID int64, acce
 		}
 	}
 	return nil
+}
+
+// SnapshotEffects records the items attached to this game, including blocked ones.
+func (e *Engine) SnapshotEffects(s *State, pt *Playthrough) []ReportEffect {
+	r := e.on(s)
+	group := make([]*Item, 0)
+	for _, it := range s.Items {
+		if it.Player == pt.Player && it.Placement != PlaceVoided && slices.Contains(it.Chain, pt.ID) {
+			group = append(group, it)
+		}
+	}
+	out := make([]ReportEffect, 0, len(group))
+	for _, it := range group {
+		d := r.def(it)
+		out = append(out, ReportEffect{ItemID: it.ID, DefID: it.DefID, Name: d.Name, Kind: d.Kind, Blocked: r.blocked(it, group)})
+	}
+	return out
 }
 
 // carryItems moves the items of a technically dropped game to the next turn.

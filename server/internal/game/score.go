@@ -12,6 +12,7 @@ const (
 	SourceSpeed       = "speed"
 	SourceRecord      = "record"
 	SourceDropPenalty = "drop_penalty"
+	SourceAdjustment  = "judge_adjustment"
 )
 
 // Entry is one line of the points ledger.
@@ -228,8 +229,33 @@ func (r *run) scorePlaythrough(pt *Playthrough, records map[int64]*Playthrough) 
 				}
 			}
 		}
+		if pt.Adjustment != nil {
+			l.entries = append(l.entries, Entry{Player: pt.Player, Playthrough: pt.ID, Source: SourceAdjustment, Points: pt.Adjustment.Delta})
+		}
 	}
 	return l.entries
+}
+
+// PlaythroughPoints is the owner's ledger sum for this game.
+func PlaythroughPoints(entries []Entry, pt *Playthrough) int {
+	total := 0
+	for _, entry := range entries {
+		if entry.Playthrough == pt.ID && entry.Player == pt.Player {
+			total += entry.Points
+		}
+	}
+	return total
+}
+
+func (e *Engine) PreviewConfirmation(s *State, judge PlayerID, id int64) ([]Entry, error) {
+	cp, err := cloneState(s)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.ConfirmGame(cp, judge, id, true, ""); err != nil {
+		return nil, err
+	}
+	return e.Score(cp), nil
 }
 
 func (r *run) status(it *Item, pt *Playthrough, d *Def) Status {

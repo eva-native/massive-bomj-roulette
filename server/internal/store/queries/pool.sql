@@ -9,8 +9,8 @@ ORDER BY g.title, g.id;
 SELECT * FROM games WHERE id = $1 AND event_id = $2;
 
 -- name: CreateGame :one
-INSERT INTO games (event_id, added_by, title, hltb_hours, rating, year, special_key, cover_url)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO games (event_id, added_by, title, hltb_hours, rating, year, special_key, cover_url, description)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING *;
 
 -- name: CountGamesAddedBy :one
@@ -18,7 +18,7 @@ SELECT count(*) FROM games WHERE event_id = $1 AND added_by = $2 AND special_key
 
 -- name: UpdateGame :one
 UPDATE games
-SET title = $3, hltb_hours = $4, rating = $5, year = $6, special_key = $7, cover_url = $8, updated_at = now()
+SET title = $3, hltb_hours = $4, rating = $5, year = $6, special_key = $7, cover_url = $8, description = $9, updated_at = now()
 WHERE id = $1 AND event_id = $2
 RETURNING *;
 
@@ -36,12 +36,12 @@ ORDER BY mv.title, mv.id;
 SELECT * FROM movies WHERE id = $1 AND event_id = $2;
 
 -- name: CreateMovie :one
-INSERT INTO movies (event_id, added_by, title)
-VALUES ($1, $2, $3)
+INSERT INTO movies (event_id, added_by, title, year, rating_tenths)
+VALUES ($1, $2, $3, $4, $5)
 RETURNING *;
 
 -- name: UpdateMovie :one
-UPDATE movies SET title = $3 WHERE id = $1 AND event_id = $2
+UPDATE movies SET title = $3, year = $4, rating_tenths = $5 WHERE id = $1 AND event_id = $2
 RETURNING *;
 
 -- name: DeleteMovie :execrows

@@ -200,12 +200,7 @@ func TestFullTurn(t *testing.T) {
 		t.Fatalf("another player sees the preview: %+v, %v", bobSees.Turn.Playthrough.Preview, err)
 	}
 
-	_, err = f.play.Finish(f.ctx, "lbr", f.alice, res.View.Turn.Current.ID, api.FinishRequest{Outcome: "completed", Hours: 25, Proof: "not a link", Review: "Классика"})
-	var ie *events.InvalidError
-	if !errors.As(err, &ie) {
-		t.Fatalf("bad proof: %v", err)
-	}
-	v, err = f.play.Finish(f.ctx, "lbr", f.alice, res.View.Turn.Current.ID, api.FinishRequest{Outcome: "completed", Hours: 25, Proof: "https://imgur.com/x", Review: "Классика"})
+	v, err = f.play.Finish(f.ctx, "lbr", f.alice, res.View.Turn.Current.ID, api.FinishRequest{Outcome: "completed", Hours: 25, Review: "Классика"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +464,7 @@ func TestJudgeTools(t *testing.T) {
 	if err := f.play.EditPlaythrough(f.ctx, "lbr", f.alice, ptID, api.EditPlaythroughRequest{Hours: 5}); !errors.Is(err, events.ErrForbidden) {
 		t.Fatalf("a player edited hours: %v", err)
 	}
-	if err := f.play.EditPlaythrough(f.ctx, "lbr", f.admin, ptID, api.EditPlaythroughRequest{Hours: 8, Proof: "https://proof"}); err != nil {
+	if err := f.play.EditPlaythrough(f.ctx, "lbr", f.admin, ptID, api.EditPlaythroughRequest{Hours: 8}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.view(f.alice).Points; got != 17+2+game.DefaultRecordPoints {

@@ -22,7 +22,7 @@ func TestEditOwnReview(t *testing.T) {
 	if err := f.play.EditReview(f.ctx, "lbr", f.alice, id, api.EditReviewRequest{Review: "Рано"}); !errors.Is(err, events.ErrConflict) {
 		t.Fatalf("editing unfinished game: %v", err)
 	}
-	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, f.view(f.alice).Turn.Current.ID, api.FinishRequest{Outcome: "completed", Hours: 8, Proof: "https://proof.test", Review: "Обзор"}); err != nil {
+	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, f.view(f.alice).Turn.Current.ID, api.FinishRequest{Outcome: "completed", Hours: 8, Review: "Обзор"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.play.EditReview(f.ctx, "lbr", f.alice, id, api.EditReviewRequest{Review: "До подтверждения"}); err != nil {

@@ -1,11 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from './client'
 import { eventKeys } from './events'
-import type { AppConfig, DevLoginRequest, Me } from './types.gen'
+import type { AppConfig, DevLoginRequest, Me, Preferences, PreferencesPatch } from './types.gen'
 
 export const queryKeys = {
   config: ['config'] as const,
   me: ['me'] as const,
+  preferences: (id: number) => ['preferences', id] as const,
+}
+
+export function usePreferences(id: number | undefined) {
+  return useQuery({
+    queryKey: queryKeys.preferences(id ?? 0),
+    queryFn: () => api<Preferences>('/api/me/preferences'),
+    enabled: id !== undefined,
+  })
+}
+
+export function usePatchPreferences(id: number | undefined) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (req: PreferencesPatch) => api<Preferences>('/api/me/preferences', { method: 'PATCH', json: req }),
+    onSuccess: () => id === undefined ? undefined : qc.invalidateQueries({ queryKey: queryKeys.preferences(id) }),
+  })
 }
 
 export function useAppConfig() {

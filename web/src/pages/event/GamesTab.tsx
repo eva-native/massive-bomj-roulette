@@ -5,7 +5,7 @@ import type { Game, GameInput, Member, SpecialGame } from '@/api/types.gen'
 import { Button } from '@/components/Button'
 import { InlineEdit } from '@/components/InlineEdit'
 import { CatalogArt } from '@/components/CatalogArt'
-import { Badge, Card, ErrorText, Field, Input, Loading, Select } from '@/components/ui'
+import { Badge, Card, ErrorText, Field, Input, Loading, Select, Textarea } from '@/components/ui'
 import { useEventContext } from './context'
 import { useGameSubmissionAccess } from './poolAccess'
 
@@ -26,7 +26,8 @@ export function GamesTab() {
   const [editing, setEditing] = useState<number | null>(null)
   const [query, setQuery] = useState('')
   const [length, setLength] = useState(0)
-  const shown = games.data?.filter((g) => g.title.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru')) &&
+  const search = query.trim().toLocaleLowerCase('ru')
+  const shown = games.data?.filter((g) => (g.title.toLocaleLowerCase('ru').includes(search) || g.description?.toLocaleLowerCase('ru').includes(search)) &&
     (length === 0 || length === (g.hltbHours <= 8 ? 1 : g.hltbHours <= 20 ? 2 : 3)))
 
   const { isJudge, judgeOnly, canWrite, canManage, deadline, closed, limit, mine, atLimit } = useGameSubmissionAccess(event, me?.id, games.data)
@@ -101,6 +102,7 @@ export function GamesTab() {
                 </header>
                 <p className="font-mono text-[11px] text-sub"><span title="Базовые очки">База: +{g.basePoints}</span> · {g.hltbHours} ч HLTB</p>
                 <p className="text-xs text-dim"><span className="font-mono">{g.year}</span> · от участника {g.addedByName}</p>
+                {g.description && <p className="whitespace-pre-wrap break-words text-xs text-sub">{g.description}</p>}
                 {isJudge && g.rating >= 1 && g.rating <= 10 && <Badge tone="amber">Проверьте шкалу рейтинга</Badge>}
                 {g.specialKey && <Badge tone="amber">особая</Badge>}
               </div>
@@ -160,6 +162,7 @@ function GameForm({
     year: initial.year,
     specialKey: initial.specialKey,
     coverUrl: initial.coverUrl,
+    description: initial.description,
   })
   const set = <K extends keyof GameInput>(key: K, value: GameInput[K]) => setForm((f) => ({ ...f, [key]: value }))
   const num = (v: string) => (v === '' ? 0 : Number(v))
@@ -167,7 +170,10 @@ function GameForm({
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (disabled || pending) return
-    onSubmit({ ...form, submittedBy: participants && !form.specialKey ? form.submittedBy : undefined, title: form.title.trim() }, () => setForm({ ...emptyGame }))
+    onSubmit({
+      ...form, submittedBy: participants && !form.specialKey ? form.submittedBy : undefined,
+      title: form.title.trim(), description: form.description === undefined ? undefined : form.description?.trim() || null,
+    }, () => setForm({ ...emptyGame }))
   }
 
   return (
@@ -176,11 +182,14 @@ function GameForm({
         {participants && !form.specialKey && <Field label="От какого участника" className="col-span-full">
           <Select required value={form.submittedBy ?? ''} onChange={(e) => set('submittedBy', Number(e.target.value) || undefined)}>
             <option value="">Выберите участника</option>
-            {participants.map((m) => <option key={m.userId} value={m.userId}>{m.name}</option>)}
+            {participants.map((m) => <option key={m.userId} value={m.userId}>{m.displayName ?? m.name}</option>)}
           </Select>
         </Field>}
         <Field label="Название" className="col-span-2 sm:col-span-4">
           <Input value={form.title} maxLength={200} onChange={(e) => set('title', e.target.value)} />
+        </Field>
+        <Field label="Описание игры" hint="Необязательно, до 1000 символов" className="col-span-2 sm:col-span-4">
+          <Textarea rows={2} maxLength={1000} value={form.description ?? ''} onChange={(e) => set('description', e.target.value)} />
         </Field>
         <Field label="Часы HLTB">
           <Input type="number" min={0} max={999} value={form.hltbHours} onChange={(e) => set('hltbHours', num(e.target.value))} />

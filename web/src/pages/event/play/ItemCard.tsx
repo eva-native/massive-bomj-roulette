@@ -230,7 +230,7 @@ function FieldControl({
               .filter((m) => m.isParticipant)
               .map((m) => (
                 <option key={m.userId} value={m.userId}>
-                  {m.name}
+                  {m.displayName ?? m.name}
                 </option>
               ))}
           </Select>
@@ -250,7 +250,7 @@ function FieldControl({
                   checked={list.includes(m.userId)}
                   onChange={(e) => onChange(e.target.checked ? [...list, m.userId] : list.filter((id) => id !== m.userId))}
                 />
-                {m.name}
+                {m.displayName ?? m.name}
               </label>
             ))}
         </fieldset>

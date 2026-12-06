@@ -26,7 +26,8 @@ export function TurnWheel({ slug, settings, view, active, games, roll, pending, 
   const weight = sectors.reduce((sum, sector) => sum + sector.weight, 0)
   const canSpin = active && view.canAct && step && wheelByStep[step.kind] === kind && !view.turn?.waiting
   const ratings = new Map(games.map((game) => [game.title, game.rating]))
-  const history = feed.data?.filter((row) => row.spin?.player === view.player.name) ?? []
+  const history = feed.data?.filter((row) => row.spin &&
+    (row.actorUserId != null ? row.actorUserId === view.player.id : row.spin.player === view.player.name)) ?? []
   const doneSteps = view.turn?.steps.filter((entry) => entry.done && wheelByStep[entry.kind]).slice().reverse() ?? []
 
   return <div className="space-y-5">

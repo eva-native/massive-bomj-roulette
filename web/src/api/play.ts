@@ -1,14 +1,18 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { finishKey, rememberSubmittedReview } from '@/lib/finishDraft'
-import { api } from './client'
+import { api, ApiError } from './client'
 import { eventKeys } from './events'
 import type {
   ActivityEntry,
+  ActivityStats,
+  ConfirmPlaythroughRequest,
   ConfirmRequest,
   EditPlaythroughRequest,
   EditReviewRequest,
   FinishRequest,
+  GrantItemRequest,
+  GrantItemResponse,
   LeaderboardRow,
   PlayTime,
   PlayTimeRequest,
@@ -22,6 +26,7 @@ export const playKeys = {
   leaderboard: (slug: string) => ['events', slug, 'leaderboard'] as const,
   queue: (slug: string) => ['events', slug, 'queue'] as const,
   activity: (slug: string) => ['events', slug, 'activity'] as const,
+  activityStats: (slug: string) => ['events', slug, 'activity-stats'] as const,
   playTime: (slug: string, id: number) => ['events', slug, 'playtime', id] as const,
 }
 
@@ -45,6 +50,23 @@ export function useQueue(slug: string, enabled: boolean) {
 
 export function useActivity(slug: string) {
   return useQuery({ queryKey: playKeys.activity(slug), queryFn: () => api<ActivityEntry[]>(`${base(slug)}/activity?limit=50`) })
+}
+
+export function useActivityFeed(slug: string) {
+  return useInfiniteQuery({
+    queryKey: ['events', slug, 'activity-feed'],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => api<ActivityEntry[]>(`${base(slug)}/activity?limit=50${pageParam ? `&beforeId=${pageParam}` : ''}`),
+    getNextPageParam: (lastPage) => lastPage.length === 50 ? lastPage.at(-1)?.id : undefined,
+  })
+}
+
+export function useActivityStats(slug: string) {
+  return useQuery({
+    queryKey: playKeys.activityStats(slug),
+    queryFn: () => api<ActivityStats>(`${base(slug)}/activity/stats`),
+    refetchInterval: 60_000,
+  })
 }
 
 /** After any game action everything about the event may have changed. */
@@ -80,9 +102,11 @@ export function useChoose(slug: string) {
 }
 
 export function useFinish(slug: string) {
-  return usePlayerAction(slug, async ({ stepId, ...req }: FinishRequest & { stepId: number }) => {
+  return usePlayerAction(slug, async ({ stepId, playthroughId, ...req }: FinishRequest & { stepId: number; playthroughId: number }) => {
     const view = await api<PlayerView>(`${base(slug)}/steps/${stepId}/finish`, { method: 'POST', json: req })
-    if (view.turn?.playthrough) rememberSubmittedReview(finishKey(slug, view.turn.playthrough.id), req.review.trim())
+    if (!view.history.some((entry) => entry.id === playthroughId && entry.confirmed)) {
+      rememberSubmittedReview(finishKey(slug, playthroughId), req.review.trim())
+    }
     return view
   })
 }
@@ -104,9 +128,21 @@ export function useItemInput(slug: string) {
 }
 
 export function useConfirmGame(slug: string) {
-  return useEventAction(slug, ({ id, ...req }: ConfirmRequest & { id: number }) =>
-    api<void>(`${base(slug)}/playthroughs/${id}/confirm`, { method: 'POST', json: req }),
-  )
+  const refresh = useRefreshEvent(slug)
+  return useMutation({
+    mutationFn: ({ id, ...req }: ConfirmPlaythroughRequest & { id: number }) =>
+      api<void>(`${base(slug)}/playthroughs/${id}/confirm`, { method: 'POST', json: req }),
+    onSuccess: () => refresh(),
+    onError: (err) => { if (err instanceof ApiError && err.status === 409) void refresh() },
+  })
+}
+
+export function useGrantItem(slug: string) {
+  const refresh = useRefreshEvent(slug)
+  return useMutation({
+    mutationFn: (req: GrantItemRequest) => api<GrantItemResponse>(`${base(slug)}/grants`, { method: 'POST', json: req }),
+    onSuccess: () => refresh(),
+  })
 }
 
 export function useConfirmItem(slug: string) {

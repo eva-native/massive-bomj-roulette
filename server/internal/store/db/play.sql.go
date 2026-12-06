@@ -11,17 +11,20 @@ import (
 )
 
 const addActivity = `-- name: AddActivity :one
-INSERT INTO activity (event_id, actor_id, kind, message, payload)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, event_id, actor_id, kind, message, payload, created_at
+INSERT INTO activity (event_id, actor_id, kind, message, payload, target_user_id, outcome, points_delta)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id, event_id, actor_id, kind, message, payload, created_at, target_user_id, outcome, points_delta
 `
 
 type AddActivityParams struct {
-	EventID int64
-	ActorID *int64
-	Kind    string
-	Message string
-	Payload []byte
+	EventID      int64
+	ActorID      *int64
+	Kind         string
+	Message      string
+	Payload      []byte
+	TargetUserID *int64
+	Outcome      *string
+	PointsDelta  *int64
 }
 
 func (q *Queries) AddActivity(ctx context.Context, arg AddActivityParams) (Activity, error) {
@@ -31,6 +34,9 @@ func (q *Queries) AddActivity(ctx context.Context, arg AddActivityParams) (Activ
 		arg.Kind,
 		arg.Message,
 		arg.Payload,
+		arg.TargetUserID,
+		arg.Outcome,
+		arg.PointsDelta,
 	)
 	var i Activity
 	err := row.Scan(
@@ -41,6 +47,9 @@ func (q *Queries) AddActivity(ctx context.Context, arg AddActivityParams) (Activ
 		&i.Message,
 		&i.Payload,
 		&i.CreatedAt,
+		&i.TargetUserID,
+		&i.Outcome,
+		&i.PointsDelta,
 	)
 	return i, err
 }
@@ -71,6 +80,24 @@ func (q *Queries) AddPlayTime(ctx context.Context, arg AddPlayTimeParams) (int64
 	var total_ms int64
 	err := row.Scan(&total_ms)
 	return total_ms, err
+}
+
+const countActivity = `-- name: CountActivity :one
+SELECT count(*) FROM activity
+WHERE event_id = $1 AND created_at >= $2 AND created_at < $3
+`
+
+type CountActivityParams struct {
+	EventID  int64
+	DayStart time.Time
+	DayEnd   time.Time
+}
+
+func (q *Queries) CountActivity(ctx context.Context, arg CountActivityParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countActivity, arg.EventID, arg.DayStart, arg.DayEnd)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const freezeEvent = `-- name: FreezeEvent :exec
@@ -114,6 +141,28 @@ func (q *Queries) GetFrozen(ctx context.Context, eventID int64) ([]byte, error) 
 	return frozen, err
 }
 
+const getGrant = `-- name: GetGrant :one
+SELECT actor_id, request, response FROM event_grants WHERE event_id = $1 AND request_id = $2
+`
+
+type GetGrantParams struct {
+	EventID   int64
+	RequestID string
+}
+
+type GetGrantRow struct {
+	ActorID  int64
+	Request  []byte
+	Response []byte
+}
+
+func (q *Queries) GetGrant(ctx context.Context, arg GetGrantParams) (GetGrantRow, error) {
+	row := q.db.QueryRow(ctx, getGrant, arg.EventID, arg.RequestID)
+	var i GetGrantRow
+	err := row.Scan(&i.ActorID, &i.Request, &i.Response)
+	return i, err
+}
+
 const getPlayTime = `-- name: GetPlayTime :one
 SELECT total_ms FROM play_times WHERE event_id = $1 AND playthrough_id = $2
 `
@@ -131,7 +180,7 @@ func (q *Queries) GetPlayTime(ctx context.Context, arg GetPlayTimeParams) (int64
 }
 
 const getUsers = `-- name: GetUsers :many
-SELECT id, discord_id, name, avatar_url, created_at, updated_at FROM users WHERE id = ANY($1::bigint[])
+SELECT id, discord_id, name, avatar_url, created_at, updated_at, preferences FROM users WHERE id = ANY($1::bigint[])
 `
 
 func (q *Queries) GetUsers(ctx context.Context, ids []int64) ([]User, error) {
@@ -150,6 +199,7 @@ func (q *Queries) GetUsers(ctx context.Context, ids []int64) ([]User, error) {
 			&i.AvatarURL,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Preferences,
 		); err != nil {
 			return nil, err
 		}
@@ -192,32 +242,36 @@ func (q *Queries) ListActiveEvents(ctx context.Context) ([]ListActiveEventsRow, 
 }
 
 const listActivity = `-- name: ListActivity :many
-SELECT a.id, a.event_id, a.actor_id, a.kind, a.message, a.payload, a.created_at, coalesce(u.name, '') AS actor_name
+SELECT a.id, a.event_id, a.actor_id, a.kind, a.message, a.payload, a.created_at, a.target_user_id, a.outcome, a.points_delta, coalesce(u.name, '') AS actor_name
 FROM activity a
 LEFT JOIN users u ON u.id = a.actor_id
-WHERE a.event_id = $1
+WHERE a.event_id = $1 AND ($3::bigint IS NULL OR a.id < $3::bigint)
 ORDER BY a.id DESC
 LIMIT $2
 `
 
 type ListActivityParams struct {
-	EventID int64
-	Limit   int32
+	EventID  int64
+	Limit    int32
+	BeforeID *int64
 }
 
 type ListActivityRow struct {
-	ID        int64
-	EventID   int64
-	ActorID   *int64
-	Kind      string
-	Message   string
-	Payload   []byte
-	CreatedAt time.Time
-	ActorName string
+	ID           int64
+	EventID      int64
+	ActorID      *int64
+	Kind         string
+	Message      string
+	Payload      []byte
+	CreatedAt    time.Time
+	TargetUserID *int64
+	Outcome      *string
+	PointsDelta  *int64
+	ActorName    string
 }
 
 func (q *Queries) ListActivity(ctx context.Context, arg ListActivityParams) ([]ListActivityRow, error) {
-	rows, err := q.db.Query(ctx, listActivity, arg.EventID, arg.Limit)
+	rows, err := q.db.Query(ctx, listActivity, arg.EventID, arg.Limit, arg.BeforeID)
 	if err != nil {
 		return nil, err
 	}
@@ -233,8 +287,41 @@ func (q *Queries) ListActivity(ctx context.Context, arg ListActivityParams) ([]L
 			&i.Message,
 			&i.Payload,
 			&i.CreatedAt,
+			&i.TargetUserID,
+			&i.Outcome,
+			&i.PointsDelta,
 			&i.ActorName,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGrants = `-- name: ListGrants :many
+SELECT actor_id, request, response FROM event_grants WHERE event_id = $1 ORDER BY request_id
+`
+
+type ListGrantsRow struct {
+	ActorID  int64
+	Request  []byte
+	Response []byte
+}
+
+func (q *Queries) ListGrants(ctx context.Context, eventID int64) ([]ListGrantsRow, error) {
+	rows, err := q.db.Query(ctx, listGrants, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGrantsRow{}
+	for rows.Next() {
+		var i ListGrantsRow
+		if err := rows.Scan(&i.ActorID, &i.Request, &i.Response); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -299,6 +386,30 @@ type SaveEventStateParams struct {
 
 func (q *Queries) SaveEventState(ctx context.Context, arg SaveEventStateParams) error {
 	_, err := q.db.Exec(ctx, saveEventState, arg.EventID, arg.State)
+	return err
+}
+
+const saveGrant = `-- name: SaveGrant :exec
+INSERT INTO event_grants (event_id, request_id, actor_id, request, response)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type SaveGrantParams struct {
+	EventID   int64
+	RequestID string
+	ActorID   int64
+	Request   []byte
+	Response  []byte
+}
+
+func (q *Queries) SaveGrant(ctx context.Context, arg SaveGrantParams) error {
+	_, err := q.db.Exec(ctx, saveGrant,
+		arg.EventID,
+		arg.RequestID,
+		arg.ActorID,
+		arg.Request,
+		arg.Response,
+	)
 	return err
 }
 

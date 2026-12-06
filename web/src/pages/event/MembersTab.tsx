@@ -6,7 +6,6 @@ import type { Member } from '@/api/types.gen'
 import { Badge, ErrorText } from '@/components/ui'
 import { playerPath } from '@/lib/paths'
 import { plural } from '@/lib/plural'
-import { averageRating, useReportMeta } from '@/mocks/mbrUiMocks'
 import { useEventContext } from './context'
 
 export function MembersTab() {
@@ -14,7 +13,6 @@ export function MembersTab() {
   const { data: me } = useMe()
   const board = useLeaderboard(event.slug)
   const players = new Map(board.data?.map((r) => [r.player.id, r]))
-  const [reports] = useReportMeta(event.slug)
   const update = useUpdateMember(event.slug)
   const remove = useRemoveMember(event.slug)
   const canManage = Boolean(event.me?.isJudge && event.status === 'active')
@@ -37,10 +35,10 @@ export function MembersTab() {
                     former players with turns, the frozen list of a finished event. */}
                 {players.has(m.userId) ? (
                   <Link to={playerPath(event.slug, m.userId)} className="touch-target inline-flex items-center hover:underline">
-                    {m.name}
+                    {m.displayName ?? m.name}
                   </Link>
                 ) : (
-                  m.name
+                  m.displayName ?? m.name
                 )}
                 {m.userId === me?.id && <span className="text-muted"> (вы)</span>}
               </span>
@@ -52,7 +50,7 @@ export function MembersTab() {
             </div>
             {players.has(m.userId) && <div className="space-y-1 border-t border-base pt-2 text-xs text-sub">
               <p>Играет: <strong className="text-main">{players.get(m.userId)?.playing || '—'}</strong></p>
-              <p className="font-mono text-[11px] text-dim">Игр: {players.get(m.userId)?.completed} · ★ {averageRating(reports, m.userId)?.toFixed(1) ?? '—'}</p>
+              <p className="font-mono text-[11px] text-dim">Игр: {players.get(m.userId)?.completed} · ★ {players.get(m.userId)?.averageRating?.toFixed(1) ?? '—'}</p>
             </div>}
             {canManage && (
               <RoleControls
@@ -61,7 +59,7 @@ export function MembersTab() {
                 busy={update.isPending || remove.isPending}
                 onChange={(req) => update.mutate({ userId: m.userId, ...req })}
                 onRemove={() => {
-                  if (confirm(`Убрать ${m.name} из ивента?`)) remove.mutate(m.userId)
+                  if (confirm(`Убрать ${m.displayName ?? m.name} из ивента?`)) remove.mutate(m.userId)
                 }}
               />
             )}

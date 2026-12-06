@@ -7,7 +7,7 @@ import { renderApp } from '@/test/renderApp'
 
 const judge: Me = { id: 1, name: 'Судья', avatarUrl: '', isAdmin: true }
 const alice: Me = { id: 2, name: 'Алиса', avatarUrl: '', isAdmin: false }
-const item = (id: string, kind: string, weight: number): ItemDef => ({ id, name: id, kind, concept: `Правило ${id}`, weight, defaultWeight: weight, enabled: true, params: [], specialGames: [] })
+const item = (id: string, kind: string, weight: number): ItemDef => ({ id, name: id, kind, concept: `Правило ${id}`, weight, defaultWeight: weight, enabled: true, grantable: false, params: [], specialGames: [] })
 
 it('searches rules without changing their probability denominator; disabled items stay last', async () => {
   const backend = fakeBackend({ items: [item('off', 'effect', 100), item('effect', 'effect', 1), item('bonus', 'bonus', 3), item('drop', 'drop', 1)] })
@@ -29,7 +29,7 @@ it('searches rules without changing their probability denominator; disabled item
 
 it('prevents adding at the limit while allowing an existing game to be edited', async () => {
   const backend = fakeBackend({ me: alice })
-  backend.addEvent('lbr', 'ЛБР', judge, { games: [{ id: 7, title: 'Игра', hltbHours: 10, rating: 8, year: 2015, specialKey: '', basePoints: 17, addedBy: 2, addedByName: 'Алиса', coverUrl: '' }] })
+  backend.addEvent('lbr', 'ЛБР', judge, { games: [{ id: 7, title: 'Игра', hltbHours: 10, rating: 8, year: 2015, specialKey: '', basePoints: 17, addedBy: 2, addedByName: 'Алиса', coverUrl: '', description: null }] })
   await backend.fetch('/api/events/lbr/join', { method: 'POST' })
   const ev = await (await backend.fetch('/api/events/lbr')).json() as EventDetail
   await backend.fetch('/api/events/lbr', { method: 'PATCH', body: JSON.stringify({ settings: { ...ev.settings, maxGamesPerMember: 1 } }) })
@@ -54,7 +54,7 @@ it('prevents adding at the limit while allowing an existing game to be edited', 
 
 it('only turns HTTP movie titles into links', async () => {
   const backend = fakeBackend()
-  backend.addEvent('lbr', 'ЛБР', judge, { movies: ['https://example.com/movie', 'javascript:alert(1)'].map((title, id) => ({ id, title, addedBy: 1, addedByName: 'Судья' })) })
+  backend.addEvent('lbr', 'ЛБР', judge, { movies: ['https://example.com/movie', 'javascript:alert(1)'].map((title, id) => ({ id, title, addedBy: 1, addedByName: 'Судья', year: null, rating: null })) })
   vi.stubGlobal('fetch', backend.fetch)
   renderApp('/e/lbr/movies')
   expect(await screen.findByRole('link', { name: 'https://example.com/movie' })).toHaveAttribute('target', '_blank')
@@ -62,9 +62,24 @@ it('only turns HTTP movie titles into links', async () => {
   expect(screen.queryByRole('link', { name: 'javascript:alert(1)' })).not.toBeInTheDocument()
 })
 
+it('sends movie metadata and renders the shared server record', async () => {
+  const backend = fakeBackend({ me: judge })
+  backend.addEvent('lbr', 'ЛБР', judge)
+  vi.stubGlobal('fetch', backend.fetch)
+  renderApp('/e/lbr/movies')
+  const user = userEvent.setup()
+  await user.type(await screen.findByLabelText('Название фильма'), 'Интерстеллар')
+  await user.type(screen.getByLabelText('Год фильма'), '2014')
+  await user.type(screen.getByLabelText('Оценка фильма'), '8.7')
+  await user.click(screen.getByRole('button', { name: 'Добавить фильм' }))
+  expect(await screen.findByText('★ 8.7')).toBeInTheDocument()
+  expect(backend.requests.find((r) => r.method === 'POST' && r.url.endsWith('/movies'))?.body)
+    .toEqual({ title: 'Интерстеллар', year: 2014, rating: 8.7 })
+})
+
 it('focuses a movie title on edit and restores the trigger on Escape', async () => {
   const backend = fakeBackend({ me: judge })
-  backend.addEvent('lbr', 'ЛБР', judge, { movies: [{ id: 7, title: 'Фильм', addedBy: 1, addedByName: 'Судья' }] })
+  backend.addEvent('lbr', 'ЛБР', judge, { movies: [{ id: 7, title: 'Фильм', addedBy: 1, addedByName: 'Судья', year: null, rating: null }] })
   vi.stubGlobal('fetch', backend.fetch)
   const user = userEvent.setup()
   renderApp('/e/lbr/movies')
@@ -76,7 +91,7 @@ it('focuses a movie title on edit and restores the trigger on Escape', async () 
 
 it('omits movie writes and judge navigation for a participant in judge-only mode', async () => {
   const backend = fakeBackend({ me: alice })
-  backend.addEvent('lbr', 'ЛБР', judge, { movies: [{ id: 7, title: 'Фильм', addedBy: alice.id, addedByName: alice.name }] })
+  backend.addEvent('lbr', 'ЛБР', judge, { movies: [{ id: 7, title: 'Фильм', addedBy: alice.id, addedByName: alice.name, year: null, rating: null }] })
   await backend.fetch('/api/events/lbr/join', { method: 'POST' })
   const ev = await (await backend.fetch('/api/events/lbr')).json() as EventDetail
   await backend.fetch('/api/events/lbr', { method: 'PATCH', body: JSON.stringify({ settings: { ...ev.settings, judgeGameSubmissions: true } }) })
@@ -91,7 +106,7 @@ it('omits movie writes and judge navigation for a participant in judge-only mode
 
 it('keeps focus in the newly opened game editor when switching rows', async () => {
   const backend = fakeBackend({ me: judge })
-  backend.addEvent('lbr', 'ЛБР', judge, { games: ['Первая', 'Вторая'].map((title, id) => ({ id, title, hltbHours: 10, rating: 80, year: 2015, specialKey: '', basePoints: 17, addedBy: 1, addedByName: 'Судья', coverUrl: '' })) })
+  backend.addEvent('lbr', 'ЛБР', judge, { games: ['Первая', 'Вторая'].map((title, id) => ({ id, title, hltbHours: 10, rating: 80, year: 2015, specialKey: '', basePoints: 17, addedBy: 1, addedByName: 'Судья', coverUrl: '', description: null })) })
   vi.stubGlobal('fetch', backend.fetch)
   const user = userEvent.setup()
   renderApp('/e/lbr/games')
@@ -124,7 +139,7 @@ it('requires the judge to choose the participant when submitting an ordinary gam
 
 it('hides the author edit button after submissions close', async () => {
   const backend = fakeBackend({ me: alice })
-  backend.addEvent('lbr', 'ЛБР', judge, { games: [{ id: 7, title: 'Portal', hltbHours: 3, rating: 90, year: 2007, specialKey: '', basePoints: 6, addedBy: alice.id, addedByName: alice.name, coverUrl: '' }] })
+  backend.addEvent('lbr', 'ЛБР', judge, { games: [{ id: 7, title: 'Portal', hltbHours: 3, rating: 90, year: 2007, specialKey: '', basePoints: 6, addedBy: alice.id, addedByName: alice.name, coverUrl: '', description: null }] })
   await backend.fetch('/api/events/lbr/join', { method: 'POST' })
   const event = await (await backend.fetch('/api/events/lbr')).json() as EventDetail
   await backend.fetch('/api/events/lbr', { method: 'PATCH', body: JSON.stringify({ settings: { ...event.settings, gameSubmissionDeadline: '2020-01-01' } }) })
@@ -138,7 +153,7 @@ it('hides the author edit button after submissions close', async () => {
 it('keeps special games outside the ordinary pool when edited in judge mode', async () => {
   const effect = { ...item('smuta', 'effect', 1), specialGames: [{ key: 'smuta', title: 'Смута' }] }
   const backend = fakeBackend({ me: judge, items: [effect] })
-  backend.addEvent('lbr', 'ЛБР', judge, { games: [{ id: 7, title: 'Смута', hltbHours: 12, rating: 40, year: 2024, specialKey: 'smuta', basePoints: 12, addedBy: judge.id, addedByName: judge.name, coverUrl: '' }] })
+  backend.addEvent('lbr', 'ЛБР', judge, { games: [{ id: 7, title: 'Смута', hltbHours: 12, rating: 40, year: 2024, specialKey: 'smuta', basePoints: 12, addedBy: judge.id, addedByName: judge.name, coverUrl: '', description: null }] })
   const event = await (await backend.fetch('/api/events/lbr')).json() as EventDetail
   await backend.fetch('/api/events/lbr', { method: 'PATCH', body: JSON.stringify({ settings: { ...event.settings, judgeGameSubmissions: true } }) })
   vi.stubGlobal('fetch', backend.fetch)

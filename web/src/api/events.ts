@@ -7,10 +7,12 @@ import type {
   Game,
   GameInput,
   ItemDef,
+  Member,
   Movie,
   MovieInput,
   UpdateEventRequest,
   UpdateMemberRequest,
+  UpdateMemberProfileRequest,
 } from './types.gen'
 
 export const eventKeys = {
@@ -76,7 +78,7 @@ function useEventMutation<V>(slug: string, fn: (v: V) => Promise<EventDetail>, o
 }
 
 export function useUpdateEvent(slug: string) {
-  return useEventMutation(slug, (req: UpdateEventRequest) => api<EventDetail>(base(slug), { method: 'PATCH', json: req }))
+  return useEventMutation(slug, (req: UpdateEventRequest) => api<EventDetail>(base(slug), { method: 'PATCH', json: req }), { members: true })
 }
 
 export function useJoinEvent(slug: string) {
@@ -107,6 +109,14 @@ export function useUpdateMember(slug: string) {
 
 export function useRemoveMember(slug: string) {
   return useEventMutation(slug, (userId: number) => api<EventDetail>(`${base(slug)}/members/${userId}`, { method: 'DELETE' }), { members: true })
+}
+
+export function useUpdateMemberProfile(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (req: UpdateMemberProfileRequest) => api<Member>(`${base(slug)}/members/me/profile`, { method: 'PATCH', json: req }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: eventKeys.detail(slug) }),
+  })
 }
 
 /** Create, update and delete mutations for a pool list (games or movies). */

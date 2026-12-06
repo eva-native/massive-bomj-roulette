@@ -144,6 +144,7 @@ describe('overlay', () => {
     kind: 'spin',
     message: `${player} крутит колесо игр: Mario`,
     actorName: player,
+    actorUserId: null, targetUserId: null, outcome: null, pointsDelta: null,
     createdAt: new Date().toISOString(),
     spin: { player, wheel: { kind: 'games', sectors: [{ label: 'Mario', weight: 1, kind: '', defId: '' }] }, result: 0, label: 'Mario' },
   })

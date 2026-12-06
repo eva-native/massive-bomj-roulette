@@ -157,7 +157,7 @@ func (sc *scenario) choose(p game.PlayerID, id int64) {
 
 func (sc *scenario) finish(p game.PlayerID, outcome game.Outcome, hours float64) {
 	sc.t.Helper()
-	if err := sc.e.FinishGame(sc.s, p, sc.step(p).ID, outcome, hours, ""); err != nil {
+	if err := sc.e.FinishGame(sc.s, p, sc.step(p).ID, outcome, hours); err != nil {
 		sc.t.Fatalf("finish: %v", err)
 	}
 }

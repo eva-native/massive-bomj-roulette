@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { useActivity } from '@/api/play'
+import { useActivityFeed } from '@/api/play'
 import type { Member } from '@/api/types.gen'
 import { ActivityTime } from '@/components/ActivityTime'
 import { ErrorText, Loading } from '@/components/ui'
-import { activityDisplay, eventFilters, type FeedType } from '@/mocks/mbrUiMocks'
+import { activityDisplay, eventFilters, type FeedType } from '@/lib/activity'
 
 const tones: Record<FeedType, string> = {
   Все: 'surface-2', Ивент: 'surface-2', Прохождения: 'log-success', Дропы: 'log-danger',
@@ -13,13 +13,13 @@ const tones: Record<FeedType, string> = {
 export function EventFeed({ slug, members, judge = false, onPlayer, hasBoard }: {
   slug: string; members: Member[]; judge?: boolean; onPlayer?: (id: number) => void; hasBoard?: (id: number) => boolean
 }) {
-  const feed = useActivity(slug)
+  const feed = useActivityFeed(slug)
   const [filter, setFilter] = useState<FeedType>('Все')
   const aside = useRef<HTMLElement>(null)
   const filters = useRef<HTMLDivElement>(null)
   const byName = [...members].sort((a, b) => b.name.length - a.name.length)
-  const rows = (feed.data ?? []).map((row) => ({
-    ...activityDisplay(row, byName), id: row.id, at: row.createdAt,
+  const rows = (feed.data?.pages.flat() ?? []).map((row) => ({
+    ...activityDisplay(row, byName), id: row.id, at: row.createdAt, delta: row.pointsDelta, changes: row.pointChanges, targetId: row.targetUserId,
   }))
   const shown = rows.filter((row) => judge ? row.type === 'Судья' : filter === 'Все' || row.type === filter)
 
@@ -72,15 +72,30 @@ export function EventFeed({ slug, members, judge = false, onPlayer, hasBoard }: 
           <div className="flex items-center gap-1.5">
             <ActivityTime at={row.at} clock />
             <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${tones[row.type]}`}>{row.type}</span>
+            {row.delta != null && <span className="font-mono text-sub">{signed(row.delta)} очк.</span>}
           </div>
           <div className="text-sub">
-            {row.actor && <>{player !== undefined && onPlayer && hasBoard?.(player)
-              ? <button type="button" className="text-left font-semibold text-main hover:underline" onClick={() => onPlayer(player)}>{row.actor}</button>
-              : <strong className="text-main">{row.actor}</strong>} · </>}
+            {player !== undefined && onPlayer && hasBoard?.(player)
+              ? <><button type="button" className="text-left font-semibold text-main hover:underline" onClick={() => onPlayer(player)}>{row.actor || 'Доска игрока'}</button> · </>
+              : row.actor && row.targetId == null && <><strong className="text-main">{row.actor}</strong> · </>}
             {row.text}
           </div>
+          {row.changes?.some((change) => change.userId !== row.targetId) && <ul className="text-sub">
+            {row.changes.filter((change) => change.userId !== row.targetId).map((change) => {
+              const member = members.find((m) => m.userId === change.userId)
+              const label = member?.displayName ?? member?.name ?? `Игрок #${change.userId}`
+              return <li key={change.userId}>{label}: {signed(change.delta)} очк.</li>
+            })}
+          </ul>}
         </li>
       })}
+      {feed.hasNextPage && <li className="p-3 text-center">
+        <button type="button" className="text-sm text-link hover:underline" disabled={feed.isFetching} onClick={() => void feed.fetchNextPage()}>Показать более ранние события</button>
+      </li>}
     </ul>
   </aside>
+}
+
+function signed(delta: number) {
+  return delta > 0 ? `+${delta}` : String(delta)
 }

@@ -9,7 +9,7 @@ import { renderApp } from '@/test/renderApp'
 
 const alice: Me = { id: 2, name: 'Алиса', avatarUrl: '', isAdmin: false }
 const judge: Me = { id: 1, name: 'Судья', avatarUrl: '', isAdmin: true }
-const pt = { id: 70, gameId: 5, game: 'Portal', hltbHours: 3, basePoints: 12, coverUrl: '', outcome: '', hours: 0, proof: '', review: '', confirmed: false, points: 0, timerMs: 0 }
+const pt = { id: 70, gameId: 5, game: 'Portal', hltbHours: 3, basePoints: 12, coverUrl: '', outcome: '', hours: 0, rating: null, effects: null, review: '', confirmed: false, points: 0, timerMs: 0 }
 const view = (canAct = true): PlayerView => ({
   player: alice, canAct, pocket: [], history: [], points: 0, entries: [],
   turn: { id: 10, number: 1, reason: 'start', items: [], wheel: null, waiting: '', playthrough: pt,

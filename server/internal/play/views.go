@@ -22,6 +22,7 @@ var sourceLabels = map[string]string{
 	game.SourceSpeed:       "Скорость",
 	game.SourceRecord:      "Рекорд",
 	game.SourceDropPenalty: "Дроп",
+	game.SourceAdjustment:  "Судейская поправка",
 }
 
 var useLabels = map[game.UseMode]string{
@@ -257,16 +258,20 @@ func (s *Service) stepView(ss *session, t *game.Turn, st *game.Step) api.StepVie
 func (s *Service) playthroughView(ss *session, pt *game.Playthrough, entries []game.Entry) api.PlaythroughView {
 	v := api.PlaythroughView{
 		ID: pt.ID, GameID: pt.Game, Game: s.gameTitle(ss, pt.Game),
-		Outcome: string(pt.Outcome), Hours: pt.Hours, Proof: pt.Proof, Review: pt.Review, Confirmed: pt.Confirmed, Rejected: pt.Rejected, RejectReason: pt.RejectReason,
+		Outcome: string(pt.Outcome), Hours: pt.Hours, Review: pt.Review, Confirmed: pt.Confirmed, Rejected: pt.Rejected, RejectReason: pt.RejectReason,
+		Rating: pt.Rating, Points: game.PlaythroughPoints(entries, pt),
 	}
 	if g := ss.st.Game(pt.Game); g != nil {
 		v.HLTBHours = g.HLTB
 		v.BasePoints = game.BasePoints(*g)
 		v.CoverURL = ss.covers[g.ID]
 	}
-	for _, e := range entries {
-		if e.Playthrough == pt.ID && e.Player == pt.Player {
-			v.Points += e.Points
+	if pt.EffectsSnapshot != nil {
+		v.Effects = make([]api.ReportEffect, 0, len(pt.EffectsSnapshot))
+		for _, effect := range pt.EffectsSnapshot {
+			v.Effects = append(v.Effects, api.ReportEffect{
+				ItemID: effect.ItemID, DefID: effect.DefID, Name: effect.Name, Kind: string(effect.Kind), Blocked: effect.Blocked,
+			})
 		}
 	}
 	return v
@@ -313,9 +318,14 @@ func (s *Service) leaderboard(ss *session) []api.LeaderboardRow {
 	rows := make([]api.LeaderboardRow, 0, len(ss.st.Players))
 	for _, p := range ss.st.Players {
 		row := api.LeaderboardRow{Player: ss.names[p.ID], Points: totals[p.ID]}
+		ratingSum := 0
 		for _, pt := range ss.st.Playthroughs {
 			if pt.Player != p.ID {
 				continue
+			}
+			if pt.Confirmed && pt.Rating != nil && (pt.Outcome == game.OutcomeCompleted || pt.Outcome == game.OutcomeDropped) {
+				ratingSum += *pt.Rating
+				row.RatingCount++
 			}
 			switch {
 			case pt.Confirmed && pt.Outcome == game.OutcomeCompleted:
@@ -325,6 +335,10 @@ func (s *Service) leaderboard(ss *session) []api.LeaderboardRow {
 			case pt.Outcome == game.OutcomeNone:
 				row.Playing = s.gameTitle(ss, pt.Game)
 			}
+		}
+		if row.RatingCount > 0 {
+			average := float64(ratingSum) / float64(row.RatingCount)
+			row.AverageRating = &average
 		}
 		rows = append(rows, row)
 	}
@@ -341,15 +355,24 @@ func (s *Service) leaderboard(ss *session) []api.LeaderboardRow {
 // or to fill in.
 func (s *Service) queue(ss *session) []api.QueueEntry {
 	entries := s.eng.Score(ss.st)
+	totals := game.Totals(entries)
 	out := []api.QueueEntry{}
 	for _, pt := range ss.st.Playthroughs {
 		if pt.Outcome == game.OutcomeNone || pt.Confirmed {
 			continue
 		}
 		pv := s.playthroughView(ss, pt, entries)
-		out = append(out, api.QueueEntry{
+		entry := api.QueueEntry{
 			Kind: "playthrough", ID: pt.ID, Player: ss.names[pt.Player], Title: pv.Game, Playthrough: &pv, Game: pv.Game,
-		})
+			Revision: &pt.Revision,
+		}
+		if scored, err := s.eng.PreviewConfirmation(ss.st, ss.viewerID(), pt.ID); err == nil {
+			entry.ScorePreview = &api.ScorePreview{
+				PlaythroughPoints: game.PlaythroughPoints(scored, pt),
+				PlayerPointsDelta: game.Totals(scored)[pt.Player] - totals[pt.Player],
+			}
+		}
+		out = append(out, entry)
 	}
 	for _, it := range ss.st.Items {
 		d := s.def(it.DefID)

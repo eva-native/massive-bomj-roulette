@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useBlocker } from 'react-router'
-import { inviteLink, useItems, useNewInvite, useUpdateEvent } from '@/api/events'
+import { inviteLink, useItems, useNewInvite, useUpdateEvent, useUpdateMemberProfile } from '@/api/events'
 import { exportUrl, useFinishEvent } from '@/api/play'
 import { useMe } from '@/api/hooks'
-import type { EventDetail, ItemDef, SpinsRow } from '@/api/types.gen'
+import { DefaultJournalTimeZone, type EventDetail, type ItemDef, type Member, type SpinsRow } from '@/api/types.gen'
 import { Button } from '@/components/Button'
 import { buttonClass } from '@/components/buttonClass'
 import { ItemIcon } from '@/components/ItemIcon'
@@ -11,8 +11,7 @@ import { Card, ErrorText, Field, Input, Loading, Select } from '@/components/ui'
 import { forgetBroken, isPictureLink, useBrokenImages } from '@/lib/brokenImages'
 import { kindLabels } from '@/lib/items'
 import { DEFAULT_WHEEL_SECONDS } from '@/lib/wheel'
-import { useDisplayPref } from '@/lib/displayPrefs'
-import { useDisplayName, useTheme } from '@/mocks/mbrUiMocks'
+import { useDisplayPref, useTheme } from '@/lib/displayPrefs'
 import { showNotice } from '@/lib/notice'
 
 /** The server's default for a speed record (game.DefaultRecordPoints). */
@@ -22,18 +21,20 @@ import { useEventContext } from './context'
 export function SettingsTab() {
   const { event } = useEventContext()
   const { data: me } = useMe()
-  const [theme, setTheme] = useTheme()
+  const [theme, setTheme, themeState] = useTheme()
+  const membership = event.members.find((member) => member.userId === me?.id)
   return <div className="w-full max-w-3xl space-y-6">
     <Card className="space-y-4 p-5">
       <h2 className="border-b border-base pb-3 text-sm font-bold uppercase tracking-wider">Профиль и интерфейс</h2>
       <div className="grid gap-4 sm:grid-cols-2">
-        {me && <NicknameForm key={`${event.slug}:${me.id}`} slug={event.slug} userId={me.id} name={me.name} />}
+        {membership && event.status === 'active' && <NicknameForm key={`${event.slug}:${membership.userId}`} slug={event.slug} member={membership} />}
         <div className="space-y-1.5">
           <div className="text-xs text-sub">Тема оформления</div>
           <div className="flex gap-2">
             {([['dark', 'Тёмная'], ['light', 'Светлая']] as const).map(([value, label]) =>
-              <button key={value} type="button" className="surface-2 filter-pill flex-1" aria-pressed={theme === value} onClick={() => setTheme(value)}>{label}</button>)}
+              <button key={value} type="button" className="surface-2 filter-pill flex-1" disabled={!themeState.ready} aria-pressed={theme === value} onClick={() => setTheme(value)}>{label}</button>)}
           </div>
+          <ErrorText error={themeState.error} />
         </div>
       </div>
     </Card>
@@ -48,23 +49,24 @@ export function SettingsTab() {
   </div>
 }
 
-function NicknameForm({ slug, userId, name }: { slug: string; userId: number; name: string }) {
-  // TODO [MBR-MOCK]: В шапке используется локальное имя; нужен PATCH профиля.
-  const [saved, setSaved] = useDisplayName(slug, userId)
+function NicknameForm({ slug, member }: { slug: string; member: Member }) {
+  const update = useUpdateMemberProfile(slug)
   const [draft, setDraft] = useState<string>()
+  const submit = (displayName: string | null) => update.mutate({ displayName }, { onSuccess: () => {
+    setDraft(undefined)
+    if (displayName !== null) showNotice(`Никнейм изменён на ${displayName}`, 'success')
+  } })
   return <form className="space-y-1.5" onSubmit={(e) => {
     e.preventDefault()
-    if (draft?.trim()) {
-      setSaved(() => draft.trim())
-      showNotice(`Никнейм изменён на ${draft.trim()}`, 'success')
-    }
-    setDraft(undefined)
+    if (draft?.trim() && !update.isPending) submit(draft.trim())
   }}>
     <label htmlFor="settings-nickname" className="block text-xs text-sub">Отображаемый никнейм</label>
     <div className="flex gap-2">
-      <Input id="settings-nickname" maxLength={76} required value={draft ?? (saved || name)} onChange={(e) => setDraft(e.target.value)} className="min-w-0 text-xs" />
-      <Button type="submit" aria-label="Сохранить никнейм" className="px-3 text-xs">Сохранить</Button>
+      <Input id="settings-nickname" maxLength={76} required disabled={update.isPending} value={draft ?? member.displayName ?? member.name} onChange={(e) => setDraft(e.target.value)} className="min-w-0 text-xs" />
+      <Button type="submit" disabled={!draft?.trim() || update.isPending} aria-label="Сохранить никнейм" className="px-3 text-xs">Сохранить</Button>
     </div>
+    {member.displayName != null && <Button variant="secondary" disabled={update.isPending} onClick={() => submit(null)}>Использовать имя аккаунта</Button>}
+    <ErrorText error={update.error} />
   </form>
 }
 
@@ -94,11 +96,14 @@ function JudgeSettings() {
 }
 
 function DisplayOption({ setting, label, hint }: { setting: Parameters<typeof useDisplayPref>[0]; label: string; hint: string }) {
-  const [enabled, setEnabled] = useDisplayPref(setting)
-  return <label className="touch-target flex cursor-pointer items-center justify-between gap-3 border-t border-base pt-3 text-sm first-of-type:border-t-0 first-of-type:pt-0">
-    <span><span className="block font-medium">{label}</span><span className="text-xs text-dim">{hint}</span></span>
-    <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-  </label>
+  const [enabled, setEnabled, state] = useDisplayPref(setting)
+  return <div className="border-t border-base pt-3 first-of-type:border-t-0 first-of-type:pt-0">
+    <label className="touch-target flex cursor-pointer items-center justify-between gap-3 text-sm">
+      <span><span className="block font-medium">{label}</span><span className="text-xs text-dim">{hint}</span></span>
+      <input type="checkbox" disabled={!state.ready} checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+    </label>
+    <ErrorText error={state.error} />
+  </div>
 }
 
 /** Export and finishing the event. */
@@ -142,6 +147,7 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
   const [startSpins, setStartSpins] = useState(event.settings.startSpins)
   const [rows, setRows] = useState<SpinsRow[]>(event.settings.spinsByHours)
   const [webhook, setWebhook] = useState(event.settings.webhookUrl ?? '')
+  const [journalTimeZone, setJournalTimeZone] = useState(event.settings.journalTimeZone ?? DefaultJournalTimeZone)
   const [gameWheel, setGameWheel] = useState(event.settings.gameWheelSeconds)
   const [itemWheel, setItemWheel] = useState(event.settings.itemWheelSeconds)
   const [recordPoints, setRecordPoints] = useState(event.settings.recordPoints ?? DEFAULT_RECORD_POINTS)
@@ -165,7 +171,7 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
       items.map((it) => [it.id, { weight: it.weight, enabled: it.enabled, params: Object.fromEntries(it.params.map((p) => [p.name, p.value])) }]),
     ),
   )
-  const snapshot = JSON.stringify({ title, startSpins, rows, webhook, gameWheel, itemWheel, recordPoints, maxGames, judgeSubmissions, deadline, inviteOnly, icons, itemRows })
+  const snapshot = JSON.stringify({ title, startSpins, rows, webhook, journalTimeZone, gameWheel, itemWheel, recordPoints, maxGames, judgeSubmissions, deadline, inviteOnly, icons, itemRows })
   const [savedSnapshot, setSavedSnapshot] = useState(snapshot)
   const [saved, setSaved] = useState(false)
   const dirty = snapshot !== savedSnapshot
@@ -213,6 +219,7 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
           disabled,
           params,
           webhookUrl: webhook,
+          journalTimeZone: journalTimeZone.trim() || DefaultJournalTimeZone,
           gameWheelSeconds: gameWheel,
           itemWheelSeconds: itemWheel,
           recordPoints,
@@ -236,6 +243,9 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
         </Field>
         <Field label="Вебхук Discord" hint="Сюда придут уведомления о крутках и итогах. Видят только судьи.">
           <Input value={webhook} placeholder="https://discord.com/api/webhooks/…" onChange={(e) => setWebhook(e.target.value)} />
+        </Field>
+        <Field label="Часовой пояс журнала" hint="Название IANA, например Europe/Moscow. Определяет границы суток в счётчике; срок приёма игр не меняется.">
+          <Input value={journalTimeZone} placeholder={DefaultJournalTimeZone} onChange={(e) => setJournalTimeZone(e.target.value)} />
         </Field>
       </Card>
 

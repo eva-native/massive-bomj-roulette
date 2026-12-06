@@ -27,20 +27,21 @@ func (q *Queries) CountGamesAddedBy(ctx context.Context, arg CountGamesAddedByPa
 }
 
 const createGame = `-- name: CreateGame :one
-INSERT INTO games (event_id, added_by, title, hltb_hours, rating, year, special_key, cover_url)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, event_id, added_by, title, hltb_hours, rating, year, special_key, created_at, updated_at, cover_url
+INSERT INTO games (event_id, added_by, title, hltb_hours, rating, year, special_key, cover_url, description)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, event_id, added_by, title, hltb_hours, rating, year, special_key, created_at, updated_at, cover_url, description
 `
 
 type CreateGameParams struct {
-	EventID    int64
-	AddedBy    int64
-	Title      string
-	HltbHours  int32
-	Rating     int32
-	Year       int32
-	SpecialKey *string
-	CoverUrl   string
+	EventID     int64
+	AddedBy     int64
+	Title       string
+	HltbHours   int32
+	Rating      int32
+	Year        int32
+	SpecialKey  *string
+	CoverUrl    string
+	Description *string
 }
 
 func (q *Queries) CreateGame(ctx context.Context, arg CreateGameParams) (Game, error) {
@@ -53,6 +54,7 @@ func (q *Queries) CreateGame(ctx context.Context, arg CreateGameParams) (Game, e
 		arg.Year,
 		arg.SpecialKey,
 		arg.CoverUrl,
+		arg.Description,
 	)
 	var i Game
 	err := row.Scan(
@@ -67,24 +69,33 @@ func (q *Queries) CreateGame(ctx context.Context, arg CreateGameParams) (Game, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CoverUrl,
+		&i.Description,
 	)
 	return i, err
 }
 
 const createMovie = `-- name: CreateMovie :one
-INSERT INTO movies (event_id, added_by, title)
-VALUES ($1, $2, $3)
-RETURNING id, event_id, added_by, title, created_at
+INSERT INTO movies (event_id, added_by, title, year, rating_tenths)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, event_id, added_by, title, created_at, year, rating_tenths
 `
 
 type CreateMovieParams struct {
-	EventID int64
-	AddedBy int64
-	Title   string
+	EventID      int64
+	AddedBy      int64
+	Title        string
+	Year         *int32
+	RatingTenths *int32
 }
 
 func (q *Queries) CreateMovie(ctx context.Context, arg CreateMovieParams) (Movie, error) {
-	row := q.db.QueryRow(ctx, createMovie, arg.EventID, arg.AddedBy, arg.Title)
+	row := q.db.QueryRow(ctx, createMovie,
+		arg.EventID,
+		arg.AddedBy,
+		arg.Title,
+		arg.Year,
+		arg.RatingTenths,
+	)
 	var i Movie
 	err := row.Scan(
 		&i.ID,
@@ -92,6 +103,8 @@ func (q *Queries) CreateMovie(ctx context.Context, arg CreateMovieParams) (Movie
 		&i.AddedBy,
 		&i.Title,
 		&i.CreatedAt,
+		&i.Year,
+		&i.RatingTenths,
 	)
 	return i, err
 }
@@ -131,7 +144,7 @@ func (q *Queries) DeleteMovie(ctx context.Context, arg DeleteMovieParams) (int64
 }
 
 const getGame = `-- name: GetGame :one
-SELECT id, event_id, added_by, title, hltb_hours, rating, year, special_key, created_at, updated_at, cover_url FROM games WHERE id = $1 AND event_id = $2
+SELECT id, event_id, added_by, title, hltb_hours, rating, year, special_key, created_at, updated_at, cover_url, description FROM games WHERE id = $1 AND event_id = $2
 `
 
 type GetGameParams struct {
@@ -154,12 +167,13 @@ func (q *Queries) GetGame(ctx context.Context, arg GetGameParams) (Game, error) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CoverUrl,
+		&i.Description,
 	)
 	return i, err
 }
 
 const getMovie = `-- name: GetMovie :one
-SELECT id, event_id, added_by, title, created_at FROM movies WHERE id = $1 AND event_id = $2
+SELECT id, event_id, added_by, title, created_at, year, rating_tenths FROM movies WHERE id = $1 AND event_id = $2
 `
 
 type GetMovieParams struct {
@@ -176,12 +190,14 @@ func (q *Queries) GetMovie(ctx context.Context, arg GetMovieParams) (Movie, erro
 		&i.AddedBy,
 		&i.Title,
 		&i.CreatedAt,
+		&i.Year,
+		&i.RatingTenths,
 	)
 	return i, err
 }
 
 const listGames = `-- name: ListGames :many
-SELECT g.id, g.event_id, g.added_by, g.title, g.hltb_hours, g.rating, g.year, g.special_key, g.created_at, g.updated_at, g.cover_url, u.name AS added_by_name
+SELECT g.id, g.event_id, g.added_by, g.title, g.hltb_hours, g.rating, g.year, g.special_key, g.created_at, g.updated_at, g.cover_url, g.description, u.name AS added_by_name
 FROM games g
 JOIN users u ON u.id = g.added_by
 WHERE g.event_id = $1
@@ -200,6 +216,7 @@ type ListGamesRow struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	CoverUrl    string
+	Description *string
 	AddedByName string
 }
 
@@ -224,6 +241,7 @@ func (q *Queries) ListGames(ctx context.Context, eventID int64) ([]ListGamesRow,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.CoverUrl,
+			&i.Description,
 			&i.AddedByName,
 		); err != nil {
 			return nil, err
@@ -237,7 +255,7 @@ func (q *Queries) ListGames(ctx context.Context, eventID int64) ([]ListGamesRow,
 }
 
 const listMovies = `-- name: ListMovies :many
-SELECT mv.id, mv.event_id, mv.added_by, mv.title, mv.created_at, u.name AS added_by_name
+SELECT mv.id, mv.event_id, mv.added_by, mv.title, mv.created_at, mv.year, mv.rating_tenths, u.name AS added_by_name
 FROM movies mv
 JOIN users u ON u.id = mv.added_by
 WHERE mv.event_id = $1
@@ -245,12 +263,14 @@ ORDER BY mv.title, mv.id
 `
 
 type ListMoviesRow struct {
-	ID          int64
-	EventID     int64
-	AddedBy     int64
-	Title       string
-	CreatedAt   time.Time
-	AddedByName string
+	ID           int64
+	EventID      int64
+	AddedBy      int64
+	Title        string
+	CreatedAt    time.Time
+	Year         *int32
+	RatingTenths *int32
+	AddedByName  string
 }
 
 func (q *Queries) ListMovies(ctx context.Context, eventID int64) ([]ListMoviesRow, error) {
@@ -268,6 +288,8 @@ func (q *Queries) ListMovies(ctx context.Context, eventID int64) ([]ListMoviesRo
 			&i.AddedBy,
 			&i.Title,
 			&i.CreatedAt,
+			&i.Year,
+			&i.RatingTenths,
 			&i.AddedByName,
 		); err != nil {
 			return nil, err
@@ -282,20 +304,21 @@ func (q *Queries) ListMovies(ctx context.Context, eventID int64) ([]ListMoviesRo
 
 const updateGame = `-- name: UpdateGame :one
 UPDATE games
-SET title = $3, hltb_hours = $4, rating = $5, year = $6, special_key = $7, cover_url = $8, updated_at = now()
+SET title = $3, hltb_hours = $4, rating = $5, year = $6, special_key = $7, cover_url = $8, description = $9, updated_at = now()
 WHERE id = $1 AND event_id = $2
-RETURNING id, event_id, added_by, title, hltb_hours, rating, year, special_key, created_at, updated_at, cover_url
+RETURNING id, event_id, added_by, title, hltb_hours, rating, year, special_key, created_at, updated_at, cover_url, description
 `
 
 type UpdateGameParams struct {
-	ID         int64
-	EventID    int64
-	Title      string
-	HltbHours  int32
-	Rating     int32
-	Year       int32
-	SpecialKey *string
-	CoverUrl   string
+	ID          int64
+	EventID     int64
+	Title       string
+	HltbHours   int32
+	Rating      int32
+	Year        int32
+	SpecialKey  *string
+	CoverUrl    string
+	Description *string
 }
 
 func (q *Queries) UpdateGame(ctx context.Context, arg UpdateGameParams) (Game, error) {
@@ -308,6 +331,7 @@ func (q *Queries) UpdateGame(ctx context.Context, arg UpdateGameParams) (Game, e
 		arg.Year,
 		arg.SpecialKey,
 		arg.CoverUrl,
+		arg.Description,
 	)
 	var i Game
 	err := row.Scan(
@@ -322,23 +346,32 @@ func (q *Queries) UpdateGame(ctx context.Context, arg UpdateGameParams) (Game, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CoverUrl,
+		&i.Description,
 	)
 	return i, err
 }
 
 const updateMovie = `-- name: UpdateMovie :one
-UPDATE movies SET title = $3 WHERE id = $1 AND event_id = $2
-RETURNING id, event_id, added_by, title, created_at
+UPDATE movies SET title = $3, year = $4, rating_tenths = $5 WHERE id = $1 AND event_id = $2
+RETURNING id, event_id, added_by, title, created_at, year, rating_tenths
 `
 
 type UpdateMovieParams struct {
-	ID      int64
-	EventID int64
-	Title   string
+	ID           int64
+	EventID      int64
+	Title        string
+	Year         *int32
+	RatingTenths *int32
 }
 
 func (q *Queries) UpdateMovie(ctx context.Context, arg UpdateMovieParams) (Movie, error) {
-	row := q.db.QueryRow(ctx, updateMovie, arg.ID, arg.EventID, arg.Title)
+	row := q.db.QueryRow(ctx, updateMovie,
+		arg.ID,
+		arg.EventID,
+		arg.Title,
+		arg.Year,
+		arg.RatingTenths,
+	)
 	var i Movie
 	err := row.Scan(
 		&i.ID,
@@ -346,6 +379,8 @@ func (q *Queries) UpdateMovie(ctx context.Context, arg UpdateMovieParams) (Movie
 		&i.AddedBy,
 		&i.Title,
 		&i.CreatedAt,
+		&i.Year,
+		&i.RatingTenths,
 	)
 	return i, err
 }

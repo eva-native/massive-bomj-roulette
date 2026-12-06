@@ -4,13 +4,13 @@ import { emptyHMS, type HMS } from './hours'
 /**
  * The outcome form of a game, kept in this browser (localStorage) like the
  * timer, so a reload or the judge's rejection does not lose what the player
- * wrote: the engine clears the hours and the link on rejection. The board
+ * wrote: the engine clears the hours on rejection. The board
  * drops it once the judge confirms the game.
  */
 export type Outcome = 'completed' | 'dropped' | 'tech'
-export type FinishDraft = { outcome: Outcome; time: HMS; proof: string; review: string; reviewBase?: string; rating?: number }
+export type FinishDraft = { outcome: Outcome; time: HMS; review: string; reviewBase?: string; rating?: number }
 
-export const emptyDraft: FinishDraft = { outcome: 'completed', time: emptyHMS, proof: '', review: '' }
+export const emptyDraft: FinishDraft = { outcome: 'completed', time: emptyHMS, review: '' }
 
 export function finishKey(slug: string, playthroughId: number) {
   return `mbr:finish:${slug}:${playthroughId}`
@@ -28,7 +28,6 @@ function load(key: string): FinishDraft {
     return {
       outcome: outcomes.includes(v.outcome as Outcome) ? (v.outcome as Outcome) : 'completed',
       time: { h: text(t.h), m: text(t.m), s: text(t.s) },
-      proof: text(v.proof),
       review: text(v.review),
       ...(typeof v.reviewBase === 'string' ? { reviewBase: v.reviewBase } : {}),
       ...(typeof v.rating === 'number' && Number.isInteger(v.rating) && v.rating >= 1 && v.rating <= 10 ? { rating: v.rating } : {}),
@@ -39,7 +38,7 @@ function load(key: string): FinishDraft {
 }
 
 function isEmpty(d: FinishDraft) {
-  return d.outcome === 'completed' && !d.time.h && !d.time.m && !d.time.s && !d.proof && !d.review && d.rating === undefined
+  return d.outcome === 'completed' && !d.time.h && !d.time.m && !d.time.s && !d.review && d.rating === undefined
 }
 
 function store(key: string, d: FinishDraft) {

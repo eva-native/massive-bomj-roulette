@@ -65,8 +65,9 @@ func (s *Service) Spin(ctx context.Context, slug string, viewer *auth.User, step
 		var pos []int
 		res.Wheel, pos = s.wheelView(sp.Wheel, sp.Sectors, stepID)
 		res.Result, res.Label = pos[sp.Result], sp.Picked().Label
-		ss.log("spin", "%s крутит %s: %s", ss.name(me), wheelNames[sp.Wheel], res.Label)
-		ss.acts[len(ss.acts)-1].spin = &api.SpinInfo{Player: ss.name(me), Wheel: res.Wheel, Result: res.Result, Label: res.Label}
+		entry := ss.log("spin", "%s крутит %s: %s", ss.name(me), wheelNames[sp.Wheel], res.Label)
+		entry.forPlayer(me, game.OutcomeNone)
+		entry.spin = &api.SpinInfo{Player: ss.name(me), Wheel: res.Wheel, Result: res.Result, Label: res.Label}
 		return nil
 	})
 	res.View = view
@@ -83,11 +84,11 @@ func (s *Service) Choose(ctx context.Context, slug string, viewer *auth.User, st
 		}
 		switch cur.Kind {
 		case game.StepChooseItem:
-			ss.log("choose", "%s выбирает предмет: %s", ss.name(me), s.def(ss.st.Item(cur.Result).DefID).Name)
+			ss.log("choose", "%s выбирает предмет: %s", ss.name(me), s.def(ss.st.Item(cur.Result).DefID).Name).forPlayer(me, game.OutcomeNone)
 		case game.StepChoosePlayer:
-			ss.log("choose", "%s выбирает участника: %s", ss.name(me), ss.name(game.PlayerID(choice)))
+			ss.log("choose", "%s выбирает участника: %s", ss.name(me), ss.name(game.PlayerID(choice))).forPlayer(me, game.OutcomeNone)
 		case game.StepChooseGame:
-			ss.log("choose", "%s выбирает игру: %s", ss.name(me), s.gameTitle(ss, choice))
+			ss.log("choose", "%s выбирает игру: %s", ss.name(me), s.gameTitle(ss, choice)).forPlayer(me, game.OutcomeNone)
 		}
 		return nil
 	})
@@ -95,9 +96,8 @@ func (s *Service) Choose(ctx context.Context, slug string, viewer *auth.User, st
 
 // Finish records the outcome of the viewer's current game.
 func (s *Service) Finish(ctx context.Context, slug string, viewer *auth.User, stepID int64, req api.FinishRequest) (api.PlayerView, error) {
-	proof := strings.TrimSpace(req.Proof)
-	if proof != "" && !strings.HasPrefix(proof, "http://") && !strings.HasPrefix(proof, "https://") {
-		return api.PlayerView{}, &events.InvalidError{Msg: "доказательство — ссылка (http:// или https://)"}
+	if req.Rating != nil && (*req.Rating < 1 || *req.Rating > 10 || game.Outcome(req.Outcome) == game.OutcomeTech) {
+		return api.PlayerView{}, &events.InvalidError{Msg: "оценка — от 1 до 10, без оценки для тех. дропа"}
 	}
 	review, err := cleanReview(req.Review)
 	if err != nil {
@@ -107,7 +107,7 @@ func (s *Service) Finish(ctx context.Context, slug string, viewer *auth.User, st
 		return api.PlayerView{}, &events.InvalidError{Msg: "напишите обзор игры"}
 	}
 	return s.act(ctx, slug, viewer, func(ss *session, me game.PlayerID) error {
-		if err := s.eng.FinishGame(ss.st, me, stepID, game.Outcome(req.Outcome), req.Hours, proof); err != nil {
+		if err := s.eng.FinishGame(ss.st, me, stepID, game.Outcome(req.Outcome), req.Hours); err != nil {
 			return err
 		}
 		pt := ss.st.Playthrough(ss.st.CurrentTurn(me).Playthrough)
@@ -115,6 +115,8 @@ func (s *Service) Finish(ctx context.Context, slug string, viewer *auth.User, st
 			return err
 		}
 		pt.Review = review
+		pt.Rating = req.Rating
+		pt.EffectsSnapshot = s.eng.SnapshotEffects(ss.st, pt)
 		title := s.gameTitle(ss, pt.Game)
 		switch game.Outcome(req.Outcome) {
 		case game.OutcomeCompleted:
@@ -124,6 +126,7 @@ func (s *Service) Finish(ctx context.Context, slug string, viewer *auth.User, st
 		default:
 			ss.log("finish", "%s дропнул «%s»", ss.name(me), title)
 		}
+		ss.acts[len(ss.acts)-1].forPlayer(me, pt.Outcome)
 		return nil
 	})
 }
@@ -172,7 +175,7 @@ func (s *Service) Use(ctx context.Context, slug string, viewer *auth.User, itemI
 		if err := s.eng.Use(ss.st, me, itemID); err != nil {
 			return err
 		}
-		ss.log("use", "%s применяет «%s»", ss.name(me), s.def(it.DefID).Name)
+		ss.log("use", "%s применяет «%s»", ss.name(me), s.def(it.DefID).Name).forPlayer(me, game.OutcomeNone)
 		return nil
 	})
 }
@@ -194,14 +197,19 @@ func (s *Service) Input(ctx context.Context, slug string, viewer *auth.User, ite
 		if ss.viewerID() == it.Player {
 			ss.log("input", "%s заполняет «%s»", ss.name(it.Player), s.def(it.DefID).Name)
 		} else {
-			ss.log("input", "Судья %s заполняет «%s» у %s", ss.viewer.Name, s.def(it.DefID).Name, ss.name(it.Player))
+			ss.log("input", "Судья %s заполняет «%s» у %s", ss.name(ss.viewerID()), s.def(it.DefID).Name, ss.name(it.Player))
 		}
+		ss.acts[len(ss.acts)-1].forPlayer(it.Player, game.OutcomeNone)
 		return nil
 	})
 }
 
 // ConfirmGame is a judge's decision on a finished game.
 func (s *Service) ConfirmGame(ctx context.Context, slug string, viewer *auth.User, playthroughID int64, accept bool, reason string) error {
+	return s.ConfirmPlaythrough(ctx, slug, viewer, playthroughID, api.ConfirmPlaythroughRequest{Accept: accept, Reason: reason})
+}
+
+func (s *Service) ConfirmPlaythrough(ctx context.Context, slug string, viewer *auth.User, playthroughID int64, req api.ConfirmPlaythroughRequest) error {
 	return s.write(ctx, slug, viewer, func(ss *session) error {
 		if err := requireJudgeAction(ss); err != nil {
 			return err
@@ -210,9 +218,33 @@ func (s *Service) ConfirmGame(ctx context.Context, slug string, viewer *auth.Use
 		if pt == nil {
 			return events.ErrNotFound
 		}
+		if req.Revision != nil && *req.Revision != pt.Revision {
+			return fmt.Errorf("%w: заявка изменилась, обновите очередь", events.ErrConflict)
+		}
+		reason := strings.TrimSpace(req.Reason)
+		if req.PointsOverride != nil {
+			switch {
+			case !req.Accept || pt.Outcome == game.OutcomeTech:
+				return &events.InvalidError{Msg: "поправка доступна только при подтверждении обычного итога"}
+			case *req.PointsOverride < -api.MaxPointsOverride || *req.PointsOverride > api.MaxPointsOverride:
+				return &events.InvalidError{Msg: "очки: от −1000 до +1000"}
+			case reason == "":
+				return &events.InvalidError{Msg: "укажите причину поправки"}
+			case req.Revision == nil:
+				return &events.InvalidError{Msg: "для поправки нужна версия заявки из очереди"}
+			}
+		}
 		player, title := ss.name(pt.Player), s.gameTitle(ss, pt.Game)
+		outcome, accept := pt.Outcome, req.Accept
 		if err := s.eng.ConfirmGame(ss.st, ss.viewerID(), playthroughID, accept, reason); err != nil {
 			return err
+		}
+		if req.PointsOverride != nil {
+			automatic := game.PlaythroughPoints(s.eng.Score(ss.st), pt)
+			pt.Adjustment = &game.ScoreAdjustment{
+				AutomaticPoints: automatic, OverridePoints: *req.PointsOverride, Delta: *req.PointsOverride - automatic,
+				ActorUserID: ss.viewerID(), Reason: reason, At: time.Now().UTC().Format(time.RFC3339),
+			}
 		}
 		switch {
 		case accept && ss.viewerID() == pt.Player:
@@ -223,18 +255,22 @@ func (s *Service) ConfirmGame(ctx context.Context, slug string, viewer *auth.Use
 			if pt.Outcome == game.OutcomeTech {
 				outcome = "тех. дроп"
 			}
-			ss.log("confirm", "Судья %s подтверждает свой итог (%s): «%s»", ss.viewer.Name, outcome, title)
+			ss.log("confirm", "Судья %s подтверждает свой итог (%s): «%s»", ss.name(ss.viewerID()), outcome, title)
 		case accept && pt.Outcome == game.OutcomeTech:
-			ss.log("confirm", "Судья %s подтверждает тех. дроп: %s — «%s»", ss.viewer.Name, player, title)
+			ss.log("confirm", "Судья %s подтверждает тех. дроп: %s — «%s»", ss.name(ss.viewerID()), player, title)
 		case accept:
-			ss.log("confirm", "Судья %s подтверждает: %s — «%s»", ss.viewer.Name, player, title)
+			ss.log("confirm", "Судья %s подтверждает: %s — «%s»", ss.name(ss.viewerID()), player, title)
 		default:
 			suffix := ""
 			if pt.RejectReason != "" {
 				suffix = ": " + pt.RejectReason
 			}
-			ss.log("reject", "Судья %s отклоняет итог: %s — «%s»%s", ss.viewer.Name, player, title, suffix)
+			ss.log("reject", "Судья %s отклоняет итог: %s — «%s»%s", ss.name(ss.viewerID()), player, title, suffix)
 		}
+		if pt.Adjustment != nil {
+			ss.acts[len(ss.acts)-1].message += fmt.Sprintf(" (судейская поправка: %+d)", pt.Adjustment.Delta)
+		}
+		ss.acts[len(ss.acts)-1].forPlayer(pt.Player, outcome)
 		return nil
 	})
 }
@@ -260,7 +296,7 @@ func (s *Service) ConfirmItem(ctx context.Context, slug string, viewer *auth.Use
 		if !accept && it.RejectReason != "" {
 			suffix = ": " + it.RejectReason
 		}
-		ss.log("confirm_item", "Судья %s %s «%s» у %s%s", ss.viewer.Name, verb, s.def(it.DefID).Name, ss.name(it.Player), suffix)
+		ss.log("confirm_item", "Судья %s %s «%s» у %s%s", ss.name(ss.viewerID()), verb, s.def(it.DefID).Name, ss.name(it.Player), suffix).forPlayer(it.Player, game.OutcomeNone)
 		return nil
 	})
 }
@@ -297,7 +333,7 @@ func (s *Service) FinishEvent(ctx context.Context, slug string, viewer *auth.Use
 		if len(fz.Leaderboard) > 0 {
 			winner = fmt.Sprintf("победитель — %s (%d)", fz.Leaderboard[0].Player.Name, fz.Leaderboard[0].Points)
 		}
-		ss.log("finish_event", "Судья %s завершает ивент: %s", ss.viewer.Name, winner)
+		ss.log("finish_event", "Судья %s завершает ивент: %s", ss.name(ss.viewerID()), winner)
 		return nil
 	})
 }
@@ -334,11 +370,67 @@ type exportDoc struct {
 	ExportedAt  time.Time            `json:"exportedAt"`
 	Event       exportEvent          `json:"event"`
 	Members     []db.ListMembersRow  `json:"members"`
-	Games       []*game.Game         `json:"games"`
-	Movies      []*game.Movie        `json:"movies"`
+	Games       []exportGame         `json:"games"`
+	Movies      []exportMovie        `json:"movies"`
 	State       stateDoc             `json:"state"`
 	Leaderboard []api.LeaderboardRow `json:"leaderboard"`
 	Activity    []api.ActivityEntry  `json:"activity"`
+	Grants      []exportGrant        `json:"grants"`
+}
+
+type exportGame struct {
+	*game.Game
+	Description *string `json:"description"`
+}
+
+type exportMovie struct {
+	*game.Movie
+	Year   *int32   `json:"year"`
+	Rating *float64 `json:"rating"`
+}
+
+type exportGrant struct {
+	ActorUserID int64           `json:"actorUserId"`
+	Request     json.RawMessage `json:"request"`
+	Response    json.RawMessage `json:"response"`
+}
+
+func (ss *session) archiveProof(id int64, proof string) {
+	if ss.legacyProofs == nil {
+		ss.legacyProofs = map[int64]string{}
+	}
+	ss.legacyProofs[id] = proof
+}
+
+func (ss *session) readFrozenProofs(raw []byte) error {
+	type report struct {
+		ID    int64
+		Proof string
+	}
+	var old struct {
+		Players map[int64]struct {
+			Turn    *struct{ Playthrough *report }
+			History []report
+		}
+	}
+	if err := json.Unmarshal(raw, &old); err != nil {
+		return fmt.Errorf("play: frozen proof: %w", err)
+	}
+	archive := func(r report) {
+		pt := ss.st.Playthrough(r.ID)
+		if r.Proof != "" && (pt == nil || pt.Proof == "") {
+			ss.archiveProof(r.ID, r.Proof)
+		}
+	}
+	for _, v := range old.Players {
+		if v.Turn != nil && v.Turn.Playthrough != nil {
+			archive(*v.Turn.Playthrough)
+		}
+		for _, pt := range v.History {
+			archive(pt)
+		}
+	}
+	return nil
 }
 
 type exportEvent struct {
@@ -361,6 +453,9 @@ func (s *Service) Export(ctx context.Context, slug string, viewer *auth.User) ([
 	var settings api.EventSettings
 	_ = json.Unmarshal(ss.ev.Settings, &settings)
 	settings.WebhookURL = ""
+	if settings.JournalTimeZone == "" {
+		settings.JournalTimeZone = api.DefaultJournalTimeZone
+	}
 	acts, err := s.Activity(ctx, slug, maxExportActivity)
 	if err != nil {
 		return nil, err
@@ -368,11 +463,24 @@ func (s *Service) Export(ctx context.Context, slug string, viewer *auth.User) ([
 	doc := exportDoc{
 		ExportedAt: time.Now().UTC(),
 		Event:      exportEvent{Slug: ss.ev.Slug, Title: ss.ev.Title, Status: ss.ev.Status, RulesVersion: ss.ev.RulesVersion, Settings: settings},
-		Games:      ss.st.Games,
-		Movies:     ss.st.Movies,
 		State: stateDoc{Turns: ss.st.Turns, Spins: ss.st.Spins, Items: ss.st.Items, Playthroughs: ss.st.Playthroughs,
-			WheelResets: ss.st.WheelResets, NextID: ss.st.NextID, NextSeq: ss.st.NextSeq},
+			WheelResets: ss.st.WheelResets, NextID: ss.st.NextID, NextSeq: ss.st.NextSeq, LegacyProofs: ss.legacyProofs},
 		Activity: acts,
+		Grants:   []exportGrant{},
+	}
+	for _, g := range ss.st.Games {
+		doc.Games = append(doc.Games, exportGame{Game: g, Description: ss.gameDescriptions[g.ID]})
+	}
+	for _, movie := range ss.st.Movies {
+		meta := ss.movieMetadata[movie.ID]
+		doc.Movies = append(doc.Movies, exportMovie{Movie: movie, Year: meta.Year, Rating: meta.Rating})
+	}
+	grants, err := ss.q.ListGrants(ctx, ss.ev.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, grant := range grants {
+		doc.Grants = append(doc.Grants, exportGrant{ActorUserID: grant.ActorID, Request: grant.Request, Response: grant.Response})
 	}
 	for _, m := range ss.members {
 		doc.Members = append(doc.Members, m)
@@ -412,7 +520,7 @@ func (s *Service) UndoStep(ctx context.Context, slug string, viewer *auth.User, 
 		if err != nil {
 			return err
 		}
-		ss.log("undo", "Судья %s отменяет последний шаг у %s: %s", ss.viewer.Name, ss.name(p), stepNames[st.Kind])
+		ss.log("undo", "Судья %s отменяет последний шаг у %s: %s", ss.name(ss.viewerID()), ss.name(p), stepNames[st.Kind]).forPlayer(p, game.OutcomeNone)
 		return nil
 	})
 }
@@ -443,19 +551,18 @@ func (s *Service) EditReview(ctx context.Context, slug string, viewer *auth.User
 		if err := s.checkReviewMinimum(ss.st, pt, review); err != nil {
 			return err
 		}
-		pt.Review = review
-		ss.log("review", "%s исправляет обзор «%s»", ss.viewer.Name, s.gameTitle(ss, pt.Game))
+		if pt.Review != review {
+			pt.Review = review
+			ss.st.ReviseReport(pt)
+		}
+		ss.log("review", "%s исправляет обзор «%s»", ss.name(ss.viewerID()), s.gameTitle(ss, pt.Game)).forPlayer(pt.Player, pt.Outcome)
 		return nil
 	})
 }
 
-// EditPlaythrough lets a judge correct the hours, proof and review of a finished game.
+// EditPlaythrough lets a judge correct the hours and review of a finished game.
 // The review may be left empty here: games finished before reviews were required have none.
 func (s *Service) EditPlaythrough(ctx context.Context, slug string, viewer *auth.User, playthroughID int64, req api.EditPlaythroughRequest) error {
-	proof := strings.TrimSpace(req.Proof)
-	if proof != "" && !strings.HasPrefix(proof, "http://") && !strings.HasPrefix(proof, "https://") {
-		return &events.InvalidError{Msg: "доказательство — ссылка (http:// или https://)"}
-	}
 	review, err := cleanReview(req.Review)
 	if err != nil {
 		return err
@@ -468,14 +575,18 @@ func (s *Service) EditPlaythrough(ctx context.Context, slug string, viewer *auth
 		if pt == nil {
 			return events.ErrNotFound
 		}
-		if err := s.eng.EditPlaythrough(ss.st, ss.viewerID(), playthroughID, req.Hours, proof); err != nil {
+		hoursChanged := pt.Hours != req.Hours
+		if err := s.eng.EditPlaythrough(ss.st, ss.viewerID(), playthroughID, req.Hours); err != nil {
 			return err
 		}
 		if err := s.checkReviewMinimum(ss.st, pt, review); err != nil {
 			return err
 		}
-		pt.Review = review
-		ss.log("edit", "Судья %s исправляет «%s» у %s: %s", ss.viewer.Name, s.gameTitle(ss, pt.Game), ss.name(pt.Player), formatHours(req.Hours))
+		if hoursChanged || pt.Review != review {
+			pt.Review = review
+			ss.st.ReviseReport(pt)
+		}
+		ss.log("edit", "Судья %s исправляет «%s» у %s: %s", ss.name(ss.viewerID()), s.gameTitle(ss, pt.Game), ss.name(pt.Player), formatHours(req.Hours)).forPlayer(pt.Player, pt.Outcome)
 		return nil
 	})
 }
@@ -521,6 +632,10 @@ func (s *Service) Queue(ctx context.Context, slug string, viewer *auth.User) ([]
 }
 
 func (s *Service) Activity(ctx context.Context, slug string, limit int) ([]api.ActivityEntry, error) {
+	return s.ActivityPage(ctx, slug, limit, nil)
+}
+
+func (s *Service) ActivityPage(ctx context.Context, slug string, limit int, beforeID *int64) ([]api.ActivityEntry, error) {
 	ev, err := s.st.GetEventBySlug(ctx, slug)
 	if err != nil {
 		return nil, notFound(err)
@@ -528,7 +643,7 @@ func (s *Service) Activity(ctx context.Context, slug string, limit int) ([]api.A
 	if limit <= 0 || limit > 200 && limit != maxExportActivity {
 		limit = 50
 	}
-	rows, err := s.st.ListActivity(ctx, db.ListActivityParams{EventID: ev.ID, Limit: int32(limit)})
+	rows, err := s.st.ListActivity(ctx, db.ListActivityParams{EventID: ev.ID, Limit: int32(limit), BeforeID: beforeID})
 	if err != nil {
 		return nil, err
 	}
@@ -536,14 +651,40 @@ func (s *Service) Activity(ctx context.Context, slug string, limit int) ([]api.A
 	for _, r := range rows {
 		e := api.ActivityEntry{
 			ID: r.ID, Kind: r.Kind, Message: r.Message, ActorName: r.ActorName, CreatedAt: r.CreatedAt.Format(time.RFC3339),
+			ActorUserID: r.ActorID, TargetUserID: r.TargetUserID, Outcome: r.Outcome, PointsDelta: r.PointsDelta,
 		}
 		var p activityPayload
 		if json.Unmarshal(r.Payload, &p) == nil {
 			e.Spin = p.Spin
+			e.PointChanges = p.PointChanges
 		}
 		out = append(out, e)
 	}
 	return out, nil
+}
+
+func (s *Service) ActivityStats(ctx context.Context, slug, date string) (api.ActivityStats, error) {
+	ev, err := s.st.GetEventBySlug(ctx, slug)
+	if err != nil {
+		return api.ActivityStats{}, notFound(err)
+	}
+	var settings api.EventSettings
+	if err := json.Unmarshal(ev.Settings, &settings); err != nil {
+		return api.ActivityStats{}, err
+	}
+	loc, err := events.JournalLocation(settings.JournalTimeZone)
+	if err != nil {
+		return api.ActivityStats{}, err
+	}
+	if date == "" {
+		date = time.Now().In(loc).Format(time.DateOnly)
+	}
+	start, err := time.ParseInLocation(time.DateOnly, date, loc)
+	if err != nil {
+		return api.ActivityStats{}, &events.InvalidError{Msg: "дата должна быть в формате ГГГГ-ММ-ДД"}
+	}
+	count, err := s.st.CountActivity(ctx, db.CountActivityParams{EventID: ev.ID, DayStart: start, DayEnd: start.AddDate(0, 0, 1)})
+	return api.ActivityStats{Date: date, TimeZone: loc.String(), Count: count}, err
 }
 
 // EventID resolves a slug for live subscriptions.
@@ -579,8 +720,8 @@ func gameInUse(st *game.State, gameID int64) bool {
 }
 
 // GameInUse lets the events service refuse deleting games that were played.
-func (s *Service) GameInUse(ctx context.Context, slug string, gameID int64) (bool, error) {
-	ss, err := s.load(ctx, s.st.Queries, slug, nil, false)
+func (s *Service) GameInUse(ctx context.Context, q *db.Queries, slug string, gameID int64) (bool, error) {
+	ss, err := s.load(ctx, q, slug, nil, false)
 	if err != nil {
 		return false, err
 	}
