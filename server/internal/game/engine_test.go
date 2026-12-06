@@ -1,9 +1,11 @@
 package game
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -77,6 +79,33 @@ func play(t *testing.T, e *Engine, s *State, p PlayerID) {
 		if _, err := e.Spin(s, p, s.CurrentTurn(p).CurrentStep().ID); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestPreviewConfirmationPreservesTechnicalDropItems(t *testing.T) {
+	e, s := testEngine(t)
+	play(t, e, s, 1)
+	turn := s.CurrentTurn(1)
+	if err := e.FinishGame(s, 1, turn.CurrentStep().ID, OutcomeTech, 0); err != nil {
+		t.Fatal(err)
+	}
+	before, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := e.PreviewConfirmation(s, 3, turn.Playthrough)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := json.Marshal(s)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("preview mutated the technical drop: %v", err)
+	}
+	if err := e.ConfirmGame(s, 3, turn.Playthrough, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Score(s); !slices.Equal(got, preview) {
+		t.Fatalf("confirmation = %+v, preview = %+v", got, preview)
 	}
 }
 

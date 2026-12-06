@@ -248,14 +248,35 @@ func PlaythroughPoints(entries []Entry, pt *Playthrough) int {
 }
 
 func (e *Engine) PreviewConfirmation(s *State, judge PlayerID, id int64) ([]Entry, error) {
-	cp, err := cloneState(s)
-	if err != nil {
+	pt := s.Playthrough(id)
+	if pt == nil {
+		return nil, ErrNotAllowed
+	}
+	// Accepting a result edits this report and appends a turn. It can also
+	// spend forced choices or move items off a technical drop. Scoring only
+	// reads the rest of the snapshot, which is shared to keep the queue cheap.
+	cp := *s
+	cp.Turns = slices.Clone(s.Turns)
+	cp.Playthroughs = slices.Clone(s.Playthroughs)
+	report := *pt
+	cp.Playthroughs[slices.Index(s.Playthroughs, pt)] = &report
+	cp.Items = slices.Clone(s.Items)
+	for i, it := range s.Items {
+		carried := pt.Outcome == OutcomeTech && slices.Contains(it.Chain, pt.ID)
+		forced := it.Player == pt.Player && it.Forced && it.Placement == PlacePocket
+		if !carried && !forced {
+			continue
+		}
+		item := *it
+		if carried {
+			item.Chain = slices.Clone(it.Chain)
+		}
+		cp.Items[i] = &item
+	}
+	if err := e.ConfirmGame(&cp, judge, id, true, ""); err != nil {
 		return nil, err
 	}
-	if err := e.ConfirmGame(cp, judge, id, true, ""); err != nil {
-		return nil, err
-	}
-	return e.Score(cp), nil
+	return e.Score(&cp), nil
 }
 
 func (r *run) status(it *Item, pt *Playthrough, d *Def) Status {
