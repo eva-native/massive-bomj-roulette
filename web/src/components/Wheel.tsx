@@ -66,6 +66,7 @@ export function Wheel({
   seconds,
   icons,
   legend = true,
+  order,
   ticker = true,
   action,
   name = 'Колесо',
@@ -79,7 +80,9 @@ export function Wheel({
   /** Item pictures from the event settings, for the sectors, the ticker and the list. */
   icons?: Record<string, string>
   /** List the sectors under the wheel when their names are not all shown on it in full. */
-  legend?: boolean
+  legend?: boolean | 'always'
+  /** Visual permutation only; target remains the index in the server's snapshot. */
+  order?: number[]
   /** Name the sector under the pointer above the wheel while it turns. */
   ticker?: boolean
   /** A control placed right under the wheel, above the list (the spin button). */
@@ -89,18 +92,20 @@ export function Wheel({
   /** Its size: 320 px wide unless overridden (`max-w-[560px]`). Everything inside scales with it. */
   className?: string
 }) {
-  const parts = useMemo(() => slices(sectors), [sectors])
+  const permuted = order?.length === sectors.length ? order : undefined
+  const parts = useMemo(() => slices(permuted ? permuted.map((i) => sectors[i]!) : sectors), [permuted, sectors])
+  const visualTarget = target !== null && permuted ? permuted.indexOf(target) : target
   const rotor = useRef<SVGGElement>(null)
   const frame = useRef<HTMLDivElement>(null)
   const width = useWidth(frame, SIZE)
   const plan = labelPlan(parts, width)
-  const spinning = target !== null && parts[target] !== undefined
+  const spinning = visualTarget !== null && parts[visualTarget] !== undefined
   // The stop comes through React's onAnimationEnd, which cannot miss it; a
   // reduced-motion spin of 1 ms ends before any effect could listen for it.
   const [stoppedAt, setStoppedAt] = useState<number | null>(null)
   const turning = spinning && stoppedAt !== target
   const style = spinning
-    ? ({ '--wheel-to': `${finalAngle(parts, target)}deg`, ...(seconds ? { '--wheel-duration': `${seconds}s` } : {}) } as CSSProperties)
+    ? ({ '--wheel-to': `${finalAngle(parts, visualTarget)}deg`, ...(seconds ? { '--wheel-duration': `${seconds}s` } : {}) } as CSSProperties)
     : undefined
 
   return (
@@ -108,7 +113,7 @@ export function Wheel({
       {/* Only a spinning wheel has the line, so a wheel at rest and the overlay keep their layout. */}
       {ticker && spinning && <Ticker rotor={rotor} parts={parts} turning={turning} icons={icons} />}
       <div ref={frame} role="img" aria-label={`${name}, ${sectors.length} ${plural(sectors.length, 'сектор', 'сектора', 'секторов')}`}>
-        <svg viewBox={`0 0 ${SIZE} ${SIZE}`} className="w-full drop-shadow">
+        <svg viewBox={`0 0 ${SIZE} ${SIZE}`} className="w-full">
           <g
             ref={rotor}
             className={spinning ? 'wheel-spin' : undefined}
@@ -120,7 +125,7 @@ export function Wheel({
             data-testid="wheel-rotor"
           >
             {parts.map((p, i) => (
-              <path key={i} d={arc(p.start, p.end)} fill={p.color} stroke="#1c1917" strokeWidth={1} />
+              <path key={i} d={arc(p.start, p.end)} fill={`var(--sector-${i % 3}, ${p.color})`} stroke="#1c1917" strokeWidth={1} />
             ))}
             <SectorMarks parts={parts} plan={plan} icons={icons} />
           </g>
@@ -130,7 +135,7 @@ export function Wheel({
         </svg>
       </div>
       {action && <div className="mt-3 flex justify-center">{action}</div>}
-      {legend && plan.legend && <Legend parts={parts} icons={icons} />}
+      {legend && (legend === 'always' || plan.legend) && <Legend parts={parts} icons={icons} />}
     </div>
   )
 }
@@ -247,14 +252,14 @@ const Ticker = memo(function Ticker({
 
 /** The list of sectors with their chance, for wheels that do not show every name in full. Sorted by name: the wheel itself is shuffled. */
 function Legend({ parts, icons }: { parts: Slice[]; icons?: Record<string, string> }) {
-  const sorted = useMemo(() => [...parts].sort((a, b) => a.sector.label.localeCompare(b.sector.label, 'ru')), [parts])
+  const sorted = useMemo(() => parts.map((part, index) => ({ part, index })).sort((a, b) => a.part.sector.label.localeCompare(b.part.sector.label, 'ru')), [parts])
   return (
     <details className="mt-2 text-sm">
       <summary className="cursor-pointer text-center text-muted">Что на колесе ({parts.length})</summary>
       <ul className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-2">
-        {sorted.map((p, i) => (
+        {sorted.map(({ part: p, index: i }) => (
           <li key={i} className="flex items-center gap-2">
-            <span className="size-3 shrink-0 rounded-full border border-stone-900" style={{ background: p.color }} />
+            <span className="size-3 shrink-0 rounded-full border border-stone-900" style={{ background: `var(--sector-${i % 3}, ${p.color})` }} />
             {p.sector.defId && <ItemIcon defId={p.sector.defId} kind={p.sector.kind} icons={icons} size="sm" />}
             <span className="flex-1 truncate">{p.sector.label}</span>
             <span className="text-xs text-muted">{chance(p.end - p.start)}</span>

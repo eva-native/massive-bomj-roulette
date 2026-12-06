@@ -4,7 +4,7 @@ import { cn } from '@/lib/cn'
 import { markBroken, useBrokenImages } from '@/lib/brokenImages'
 
 const control =
-  'w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-900 disabled:opacity-60'
+  'w-full rounded-md border border-base bg-[var(--bg-base)] px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] disabled:opacity-60'
 
 export function Input({ className, ...props }: ComponentPropsWithRef<'input'>) {
   return <input className={cn(control, className)} {...props} />
@@ -66,7 +66,7 @@ export function RequiredMark() {
 
 export function Card({ className, children, id }: { className?: string; children: ReactNode; id?: string }) {
   return (
-    <section id={id} className={cn('scroll-mt-4 rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-stone-900', className)}>
+    <section id={id} className={cn('surface scroll-mt-20 rounded-lg p-4', className)}>
       {children}
     </section>
   )
@@ -74,12 +74,12 @@ export function Card({ className, children, id }: { className?: string; children
 
 export function Badge({ children, tone = 'stone' }: { children: ReactNode; tone?: 'stone' | 'amber' | 'green' | 'red' }) {
   const tones = {
-    stone: 'bg-stone-100 text-stone-700 dark:bg-stone-800 dark:text-stone-300',
-    amber: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
-    green: 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300',
-    red: 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300',
+    stone: 'bg-[var(--bg-surface-2)] text-sub',
+    amber: 'log-wheel',
+    green: 'log-success',
+    red: 'log-danger',
   }
-  return <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium wrap-normal', tones[tone])}>{children}</span>
+  return <span className={cn('rounded border border-current/20 px-2 py-0.5 text-xs font-medium wrap-normal', tones[tone])}>{children}</span>
 }
 
 export function ErrorText({ error }: { error: Error | null | undefined }) {
@@ -94,9 +94,9 @@ export function ErrorText({ error }: { error: Error | null | undefined }) {
 export function Avatar({ name, url, size = 'md' }: { name: string; url?: string; size?: 'sm' | 'md' }) {
   const isBroken = useBrokenImages()
   const box = size === 'sm' ? 'size-7 text-xs' : 'size-10'
-  if (url && !isBroken(url)) return <img key={url} src={url} alt="" onError={() => markBroken(url)} className={cn(box, 'shrink-0 rounded-full object-cover')} />
+  if (url && !isBroken(url)) return <img key={url} src={url} alt="" onError={() => markBroken(url)} className={cn(box, 'shrink-0 rounded-md object-cover')} />
   return (
-    <div aria-hidden className={cn(box, 'flex shrink-0 items-center justify-center rounded-full bg-amber-500 font-bold text-stone-950')}>
+    <div aria-hidden className={cn(box, 'surface-2 flex shrink-0 items-center justify-center rounded-md font-mono font-bold')}>
       {name.slice(0, 1).toUpperCase()}
     </div>
   )

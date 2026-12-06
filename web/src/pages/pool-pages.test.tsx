@@ -37,7 +37,7 @@ it('prevents adding at the limit while allowing an existing game to be edited', 
   renderApp('/e/lbr/games')
   await screen.findByText('Лимит: 1 из 1. Удалите свою игру, чтобы добавить другую.')
   expect(screen.getByRole('button', { name: 'Добавить' })).toBeDisabled()
-  expect(screen.getByText('база 17')).toBeInTheDocument()
+  expect(screen.getByText('База: +17')).toBeInTheDocument()
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'Изменить' }))
   const form = screen.getByRole('button', { name: 'Сохранить' }).closest('form')!
@@ -72,6 +72,21 @@ it('focuses a movie title on edit and restores the trigger on Escape', async () 
   expect(screen.getByDisplayValue('Фильм')).toHaveFocus()
   await user.keyboard('{Escape}')
   expect(screen.getByRole('button', { name: 'Изменить' })).toHaveFocus()
+})
+
+it('omits movie writes and judge navigation for a participant in judge-only mode', async () => {
+  const backend = fakeBackend({ me: alice })
+  backend.addEvent('lbr', 'ЛБР', judge, { movies: [{ id: 7, title: 'Фильм', addedBy: alice.id, addedByName: alice.name }] })
+  await backend.fetch('/api/events/lbr/join', { method: 'POST' })
+  const ev = await (await backend.fetch('/api/events/lbr')).json() as EventDetail
+  await backend.fetch('/api/events/lbr', { method: 'PATCH', body: JSON.stringify({ settings: { ...ev.settings, judgeGameSubmissions: true } }) })
+  vi.stubGlobal('fetch', backend.fetch)
+  renderApp('/e/lbr/movies')
+
+  expect(await screen.findByText('Фильм', { selector: 'p' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Добавить фильм|Изменить|Удалить/ })).not.toBeInTheDocument()
+  expect(document.querySelector('[data-tab="judge"], .nav-drawer [href$="/judge"]')).toBeNull()
+  expect(document.querySelector('.nav-drawer [href="/"]')).toHaveTextContent('К списку ивентов')
 })
 
 it('keeps focus in the newly opened game editor when switching rows', async () => {

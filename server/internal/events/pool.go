@@ -20,22 +20,21 @@ const (
 	maxYear = 2100
 )
 
-// poolEvent loads an active event the user may add to: participants and judges.
-func (s *Service) poolEvent(ctx context.Context, slug string, u *auth.User) (db.Event, db.EventMember, error) {
-	if u == nil {
-		return db.Event{}, db.EventMember{}, ErrUnauthenticated
-	}
-	ev, m, err := s.event(ctx, slug, u)
-	if err != nil {
-		return db.Event{}, db.EventMember{}, err
+func poolWriteSettings(ev db.Event, m db.EventMember) (api.EventSettings, error) {
+	if ev.Status != StatusActive {
+		return api.EventSettings{}, ErrConflict
 	}
 	if !m.IsParticipant && !m.IsJudge {
-		return db.Event{}, db.EventMember{}, fmt.Errorf("%w: сначала присоединитесь к ивенту", ErrForbidden)
+		return api.EventSettings{}, fmt.Errorf("%w: сначала присоединитесь к ивенту", ErrForbidden)
 	}
-	if ev.Status != StatusActive {
-		return db.Event{}, db.EventMember{}, fmt.Errorf("%w: ивент завершён", ErrConflict)
+	settings, err := decodeSettings(ev.Settings)
+	if err != nil {
+		return api.EventSettings{}, err
 	}
-	return ev, m, nil
+	if settings.JudgeGameSubmissions && !m.IsJudge {
+		return api.EventSettings{}, ErrForbidden
+	}
+	return settings, nil
 }
 
 // canEdit: the author of a record or a judge.
@@ -158,13 +157,12 @@ func (s *Service) knownSpecialKey(key string) bool {
 	return false
 }
 
-func (s *Service) writeGame(ctx context.Context, u *auth.User, slug string, write func(*db.Queries, db.Event, db.EventMember, api.EventSettings) (db.Game, error)) (api.Game, error) {
+func (s *Service) writePool(ctx context.Context, u *auth.User, slug string, write func(*db.Queries, db.Event, db.EventMember, api.EventSettings) error) error {
 	if u == nil {
-		return api.Game{}, ErrUnauthenticated
+		return ErrUnauthenticated
 	}
-	var result api.Game
-	err := s.inTx(ctx, func(q *db.Queries) error {
-		// Checking the quota and inserting under the same event lock prevents simultaneous submissions from taking the last slot twice.
+	return s.inTx(ctx, func(q *db.Queries) error {
+		// Serialize submissions with changes to event settings and other submissions.
 		ev, err := q.GetEventForGameSubmission(ctx, slug)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -182,20 +180,19 @@ func (s *Service) writeGame(ctx context.Context, u *auth.User, slug string, writ
 		if err != nil {
 			return err
 		}
-		if !m.IsParticipant && !m.IsJudge {
-			return ErrForbidden
-		}
-		settings, err := decodeSettings(ev.Settings)
+		settings, err := poolWriteSettings(ev, m)
 		if err != nil {
 			return err
 		}
-		if !m.IsJudge {
-			if settings.JudgeGameSubmissions {
-				return ErrForbidden
-			}
-			if submissionsClosed(settings.GameSubmissionDeadline, time.Now()) {
-				return fmt.Errorf("%w: срок приёма игр истёк", ErrConflict)
-			}
+		return write(q, ev, m, settings)
+	})
+}
+
+func (s *Service) writeGame(ctx context.Context, u *auth.User, slug string, write func(*db.Queries, db.Event, db.EventMember, api.EventSettings) (db.Game, error)) (api.Game, error) {
+	var result api.Game
+	err := s.writePool(ctx, u, slug, func(q *db.Queries, ev db.Event, m db.EventMember, settings api.EventSettings) error {
+		if !m.IsJudge && submissionsClosed(settings.GameSubmissionDeadline, time.Now()) {
+			return fmt.Errorf("%w: срок приёма игр истёк", ErrConflict)
 		}
 		row, err := write(q, ev, m, settings)
 		if isUniqueViolation(err) {
@@ -283,16 +280,15 @@ func (s *Service) UpdateGame(ctx context.Context, u *auth.User, slug string, id 
 }
 
 func (s *Service) DeleteGame(ctx context.Context, u *auth.User, slug string, id int64) error {
-	ev, m, err := s.poolEvent(ctx, slug, u)
+	if u == nil {
+		return ErrUnauthenticated
+	}
+	ev, m, err := s.event(ctx, slug, u)
 	if err != nil {
 		return err
 	}
-	settings, err := decodeSettings(ev.Settings)
-	if err != nil {
+	if _, err := poolWriteSettings(ev, m); err != nil {
 		return err
-	}
-	if settings.JudgeGameSubmissions && !m.IsJudge {
-		return ErrForbidden
 	}
 	cur, err := s.st.GetGame(ctx, db.GetGameParams{ID: id, EventID: ev.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -317,14 +313,6 @@ func (s *Service) DeleteGame(ctx context.Context, u *auth.User, slug string, id 
 	return err
 }
 
-func (s *Service) userName(ctx context.Context, id int64) string {
-	u, err := s.st.GetUser(ctx, id)
-	if err != nil {
-		return ""
-	}
-	return u.Name
-}
-
 // --- movies -------------------------------------------------------------------
 
 func (s *Service) Movies(ctx context.Context, slug string) ([]api.Movie, error) {
@@ -344,62 +332,66 @@ func (s *Service) Movies(ctx context.Context, slug string) ([]api.Movie, error) 
 }
 
 func (s *Service) AddMovie(ctx context.Context, u *auth.User, slug string, in api.MovieInput) (api.Movie, error) {
-	ev, _, err := s.poolEvent(ctx, slug, u)
-	if err != nil {
-		return api.Movie{}, err
-	}
-	title, err := cleanTitle(in.Title, maxGameTitleLen)
-	if err != nil {
-		return api.Movie{}, err
-	}
-	row, err := s.st.CreateMovie(ctx, db.CreateMovieParams{EventID: ev.ID, AddedBy: u.ID, Title: title})
-	if err != nil {
-		return api.Movie{}, err
-	}
-	return api.Movie{ID: row.ID, Title: row.Title, AddedBy: row.AddedBy, AddedByName: u.Name}, nil
+	var result api.Movie
+	err := s.writePool(ctx, u, slug, func(q *db.Queries, ev db.Event, _ db.EventMember, _ api.EventSettings) error {
+		title, err := cleanTitle(in.Title, maxGameTitleLen)
+		if err != nil {
+			return err
+		}
+		row, err := q.CreateMovie(ctx, db.CreateMovieParams{EventID: ev.ID, AddedBy: u.ID, Title: title})
+		if err != nil {
+			return err
+		}
+		result = api.Movie{ID: row.ID, Title: row.Title, AddedBy: row.AddedBy, AddedByName: u.Name}
+		return nil
+	})
+	return result, err
 }
 
 func (s *Service) UpdateMovie(ctx context.Context, u *auth.User, slug string, id int64, in api.MovieInput) (api.Movie, error) {
-	ev, m, err := s.poolEvent(ctx, slug, u)
-	if err != nil {
-		return api.Movie{}, err
-	}
-	cur, err := s.st.GetMovie(ctx, db.GetMovieParams{ID: id, EventID: ev.ID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return api.Movie{}, ErrNotFound
-	}
-	if err != nil {
-		return api.Movie{}, err
-	}
-	if err := canEdit(u, m, cur.AddedBy); err != nil {
-		return api.Movie{}, err
-	}
-	title, err := cleanTitle(in.Title, maxGameTitleLen)
-	if err != nil {
-		return api.Movie{}, err
-	}
-	row, err := s.st.UpdateMovie(ctx, db.UpdateMovieParams{ID: id, EventID: ev.ID, Title: title})
-	if err != nil {
-		return api.Movie{}, err
-	}
-	return api.Movie{ID: row.ID, Title: row.Title, AddedBy: row.AddedBy, AddedByName: s.userName(ctx, row.AddedBy)}, nil
+	var result api.Movie
+	err := s.writePool(ctx, u, slug, func(q *db.Queries, ev db.Event, m db.EventMember, _ api.EventSettings) error {
+		cur, err := q.GetMovie(ctx, db.GetMovieParams{ID: id, EventID: ev.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if err := canEdit(u, m, cur.AddedBy); err != nil {
+			return err
+		}
+		title, err := cleanTitle(in.Title, maxGameTitleLen)
+		if err != nil {
+			return err
+		}
+		row, err := q.UpdateMovie(ctx, db.UpdateMovieParams{ID: id, EventID: ev.ID, Title: title})
+		if err != nil {
+			return err
+		}
+		author, err := q.GetUser(ctx, row.AddedBy)
+		if err != nil {
+			return err
+		}
+		result = api.Movie{ID: row.ID, Title: row.Title, AddedBy: row.AddedBy, AddedByName: author.Name}
+		return nil
+	})
+	return result, err
 }
 
 func (s *Service) DeleteMovie(ctx context.Context, u *auth.User, slug string, id int64) error {
-	ev, m, err := s.poolEvent(ctx, slug, u)
-	if err != nil {
+	return s.writePool(ctx, u, slug, func(q *db.Queries, ev db.Event, m db.EventMember, _ api.EventSettings) error {
+		cur, err := q.GetMovie(ctx, db.GetMovieParams{ID: id, EventID: ev.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if err := canEdit(u, m, cur.AddedBy); err != nil {
+			return err
+		}
+		_, err = q.DeleteMovie(ctx, db.DeleteMovieParams{ID: id, EventID: ev.ID})
 		return err
-	}
-	cur, err := s.st.GetMovie(ctx, db.GetMovieParams{ID: id, EventID: ev.ID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if err := canEdit(u, m, cur.AddedBy); err != nil {
-		return err
-	}
-	_, err = s.st.DeleteMovie(ctx, db.DeleteMovieParams{ID: id, EventID: ev.ID})
-	return err
+	})
 }

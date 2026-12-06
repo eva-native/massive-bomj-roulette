@@ -323,6 +323,30 @@ func TestMovies(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatalf("movies = %+v", list)
 	}
+	settings := api.EventSettings{StartSpins: 3, JudgeGameSubmissions: true, GameSubmissionDeadline: "2020-01-01"}
+	if _, err := f.svc.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &settings}); err != nil {
+		t.Fatal(err)
+	}
+	in := api.MovieInput{Title: "Шрек 3"}
+	_, err = f.svc.AddMovie(f.ctx, f.alice, "lbr", in)
+	expect(t, err, ErrForbidden)
+	_, err = f.svc.UpdateMovie(f.ctx, f.alice, "lbr", m.ID, in)
+	expect(t, err, ErrForbidden)
+	expect(t, f.svc.DeleteMovie(f.ctx, f.alice, "lbr", m.ID), ErrForbidden)
+	added, err := f.svc.AddMovie(f.ctx, f.admin, "lbr", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.DeleteMovie(f.ctx, f.admin, "lbr", added.ID); err != nil {
+		t.Fatal(err)
+	}
+	settings.JudgeGameSubmissions = false
+	if _, err := f.svc.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &settings}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.UpdateMovie(f.ctx, f.alice, "lbr", m.ID, in); err != nil {
+		t.Fatal(err) // The game submission deadline does not close the movie pool.
+	}
 	if err := f.svc.DeleteMovie(f.ctx, f.alice, "lbr", m.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -334,6 +358,27 @@ func TestUnknownEvent(t *testing.T) {
 	expect(t, err, ErrNotFound)
 	_, err = f.svc.Games(f.ctx, "nope")
 	expect(t, err, ErrNotFound)
+}
+
+func TestFinishedEventRejectsAdministration(t *testing.T) {
+	f := newFixture(t)
+	f.create("lbr")
+	f.join(f.alice, "lbr")
+	ev, err := f.svc.st.GetEventBySlug(f.ctx, "lbr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.st.SetEventStatus(f.ctx, db.SetEventStatusParams{ID: ev.ID, Status: StatusFinished}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.svc.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{})
+	expect(t, err, ErrConflict)
+	_, err = f.svc.NewInvite(f.ctx, f.admin, "lbr")
+	expect(t, err, ErrConflict)
+	_, err = f.svc.UpdateMember(f.ctx, f.admin, "lbr", f.alice.ID, api.UpdateMemberRequest{})
+	expect(t, err, ErrConflict)
+	_, err = f.svc.RemoveMember(f.ctx, f.admin, "lbr", f.alice.ID)
+	expect(t, err, ErrConflict)
 }
 
 func TestGameLimitAndCovers(t *testing.T) {

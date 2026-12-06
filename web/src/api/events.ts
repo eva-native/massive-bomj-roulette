@@ -110,20 +110,20 @@ export function useRemoveMember(slug: string) {
 }
 
 /** Create, update and delete mutations for a pool list (games or movies). */
-function usePoolMutations<Input>(slug: string, kind: 'games' | 'movies') {
+function usePoolMutations<Input, Result>(slug: string, kind: 'games' | 'movies') {
   const qc = useQueryClient()
   const key = kind === 'games' ? eventKeys.games(slug) : eventKeys.movies(slug)
   const url = `${base(slug)}/${kind}`
   const onSuccess = () => qc.invalidateQueries({ queryKey: key })
   return {
-    add: useMutation({ mutationFn: (input: Input) => api(url, { method: 'POST', json: input }), onSuccess }),
+    add: useMutation({ mutationFn: (input: Input) => api<Result>(url, { method: 'POST', json: input }), onSuccess }),
     update: useMutation({
-      mutationFn: ({ id, input }: { id: number; input: Input }) => api(`${url}/${id}`, { method: 'PATCH', json: input }),
+      mutationFn: ({ id, input }: { id: number; input: Input }) => api<Result>(`${url}/${id}`, { method: 'PATCH', json: input }),
       onSuccess,
     }),
     remove: useMutation({ mutationFn: (id: number) => api<void>(`${url}/${id}`, { method: 'DELETE' }), onSuccess }),
   }
 }
 
-export const useGameMutations = (slug: string) => usePoolMutations<GameInput>(slug, 'games')
-export const useMovieMutations = (slug: string) => usePoolMutations<MovieInput>(slug, 'movies')
+export const useGameMutations = (slug: string) => usePoolMutations<GameInput, Game>(slug, 'games')
+export const useMovieMutations = (slug: string) => usePoolMutations<MovieInput, Movie>(slug, 'movies')

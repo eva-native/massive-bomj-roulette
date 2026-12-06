@@ -8,52 +8,58 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 type Stored = { elapsedMs: number; startedAt: number | null }
 
 const empty: Stored = { elapsedMs: 0, startedAt: null }
+const encodedEmpty = JSON.stringify(empty)
+const memory = new Map<string, string>()
+const timerChanged = 'mbr:timer-changed'
 
 export function timerKey(slug: string, playthroughId: number) {
   return `mbr:timer:${slug}:${playthroughId}`
 }
 
-function load(key: string): Stored {
+function rawTimer(key: string) {
+  try { return memory.get(key) ?? localStorage.getItem(key) ?? encodedEmpty }
+  catch { return memory.get(key) ?? encodedEmpty }
+}
+
+function decode(raw: string): Stored {
   try {
-    const raw = localStorage.getItem(key)
-    if (!raw) return empty
     const v = JSON.parse(raw) as Partial<Stored>
     return {
-      elapsedMs: typeof v.elapsedMs === 'number' && v.elapsedMs > 0 ? v.elapsedMs : 0,
-      startedAt: typeof v.startedAt === 'number' ? v.startedAt : null,
+      elapsedMs: typeof v.elapsedMs === 'number' && Number.isFinite(v.elapsedMs) ? Math.max(0, v.elapsedMs) : 0,
+      startedAt: typeof v.startedAt === 'number' && Number.isFinite(v.startedAt) ? v.startedAt : null,
     }
   } catch {
     return empty
   }
 }
 
-const timerChanged = 'mbr:timer-changed'
-const storageStatus = new Map<string, boolean>()
+function subscribe(changed: () => void) {
+  window.addEventListener(timerChanged, changed)
+  window.addEventListener('storage', changed)
+  return () => {
+    window.removeEventListener(timerChanged, changed)
+    window.removeEventListener('storage', changed)
+  }
+}
 
 /** Read the running flag without starting a second stopwatch or writing its state. */
 export function useTimerRunning(key: string | undefined): boolean {
   return useSyncExternalStore(
-    (changed) => {
-      window.addEventListener(timerChanged, changed)
-      window.addEventListener('storage', changed)
-      return () => {
-        window.removeEventListener(timerChanged, changed)
-        window.removeEventListener('storage', changed)
-      }
-    },
-    () => Boolean(key && load(key).startedAt !== null),
+    subscribe,
+    () => Boolean(key && decode(rawTimer(key)).startedAt !== null),
     () => false,
   )
 }
 
 function store(key: string, v: Stored) {
+  const raw = JSON.stringify(v)
   try {
-    if (v.elapsedMs === 0 && v.startedAt === null) localStorage.removeItem(key)
-    else localStorage.setItem(key, JSON.stringify(v))
-    storageStatus.set(key, true)
+    if (raw === encodedEmpty) localStorage.removeItem(key)
+    else localStorage.setItem(key, raw)
+    memory.delete(key)
   } catch {
     // Storage may be blocked (private mode); the timer still works until reload.
-    storageStatus.set(key, false)
+    memory.set(key, raw)
   }
   window.dispatchEvent(new Event(timerChanged))
 }
@@ -63,25 +69,22 @@ export type LocalTimer = {
   running: boolean
   persistent: boolean
   start: () => void
-  pause: () => void
+  pause: () => number
+  readElapsed: () => number
+  /** Clear only the paused session that was successfully saved by the API. */
+  clearSaved: (ms: number) => void
   /** Sets the time of the current session, keeping it running if it was. */
   set: (ms: number) => void
   reset: () => void
 }
 
 export function useLocalTimer(key: string): LocalTimer {
-  const [state, setState] = useState<Stored>(() => load(key))
+  const state = decode(useSyncExternalStore(subscribe, () => rawTimer(key), () => encodedEmpty))
   const [now, setNow] = useState(() => Date.now())
-  const persistent = useSyncExternalStore(
-    (changed) => {
-      window.addEventListener(timerChanged, changed)
-      return () => window.removeEventListener(timerChanged, changed)
-    },
-    () => storageStatus.get(key) ?? true,
-    () => true,
-  )
+  const persistent = useSyncExternalStore(subscribe, () => !memory.has(key), () => true)
 
-  useEffect(() => store(key, state), [key, state])
+  // Probe writes on mount, including private mode where reads can still work.
+  useEffect(() => store(key, decode(rawTimer(key))), [key])
   useEffect(() => {
     if (state.startedAt === null) return
     const id = setInterval(() => setNow(Date.now()), 1000)
@@ -94,20 +97,30 @@ export function useLocalTimer(key: string): LocalTimer {
     running: state.startedAt !== null,
     persistent,
     start: () => {
+      const current = decode(rawTimer(key))
+      if (current.startedAt !== null) return
       const at = Date.now()
       setNow(at)
-      setState((s) => (s.startedAt === null ? { ...s, startedAt: at } : s))
+      store(key, { ...current, startedAt: at })
     },
     pause: () => {
       const at = Date.now()
+      const ms = elapsed(decode(rawTimer(key)), at)
       setNow(at)
-      setState((s) => ({ elapsedMs: elapsed(s, at), startedAt: null }))
+      store(key, { elapsedMs: ms, startedAt: null })
+      return ms
+    },
+    readElapsed: () => elapsed(decode(rawTimer(key)), Date.now()),
+    clearSaved: (ms) => {
+      const current = decode(rawTimer(key))
+      if (current.startedAt === null && current.elapsedMs === ms) store(key, empty)
     },
     set: (ms) => {
       const at = Date.now()
+      const current = decode(rawTimer(key))
       setNow(at)
-      setState((s) => ({ elapsedMs: Math.max(0, ms), startedAt: s.startedAt === null ? null : at }))
+      store(key, { elapsedMs: Math.max(0, ms), startedAt: current.startedAt === null ? null : at })
     },
-    reset: () => setState(empty),
+    reset: () => store(key, empty),
   }
 }

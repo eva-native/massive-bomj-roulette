@@ -29,10 +29,9 @@ export const routes: RouteObject[] = [
             element: <EventLayout />,
             children: [
               { index: true, element: <BoardTab /> },
-              // Boards take a wider page for their two columns (see AppShell).
-              { path: 'play', element: <PlayTab />, handle: { wide: true } },
+              { path: 'play', element: <PlayTab /> },
               { path: 'judge', element: <JudgeTab /> },
-              { path: 'players/:userId', element: <PlayerPage />, handle: { wide: true } },
+              { path: 'players/:userId', element: <PlayerPage /> },
               { path: 'members', element: <MembersTab /> },
               { path: 'games', element: <GamesTab /> },
               { path: 'movies', element: <MoviesTab /> },
