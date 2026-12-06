@@ -23,6 +23,13 @@ afterEach(() => {
 const wait = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)))
 
 describe('ticker', () => {
+  it('lands on the server-selected sector after a visual shuffle', () => {
+    const order = [2, 0, 3, 1]
+    render(<Wheel sectors={sectors} target={0} order={order} ticker={false} />)
+    const rotation = parseFloat(screen.getByTestId('wheel-rotor').style.getPropertyValue('--wheel-to'))
+    const pointed = Math.floor(((360 - rotation % 360) % 360) / 90)
+    expect(order[pointed]).toBe(0)
+  })
   it('shows the sector passing under the pointer while it turns, and clears it at the stop', async () => {
     rotorAt(100) // the top shows 260°: Portal is 270–360, Hades 180–270
     render(<Wheel sectors={sectors} target={1} />)

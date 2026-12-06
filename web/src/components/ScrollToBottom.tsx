@@ -61,10 +61,10 @@ function PageScrollButton({ direction }: { direction: 'up' | 'down' }) {
       data-shown={show}
       onClick={() => window.scrollTo({ top: direction === 'up' ? 0 : document.documentElement.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })}
       className={cn(
-        'fixed right-4 z-40 flex size-11 items-center justify-center rounded-full shadow-lg transition',
+        'fixed right-4 z-40 flex size-11 items-center justify-center rounded-md transition-opacity',
         aboveBottom ? 'bottom-18' : 'bottom-4',
         !show && 'pointer-events-none opacity-0',
-        'bg-stone-200 text-stone-900 hover:bg-stone-300 dark:bg-stone-800 dark:text-stone-100 dark:hover:bg-stone-700',
+        'surface-2 text-main hover:bg-[var(--bg-hover)]',
       )}
     >
       <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>

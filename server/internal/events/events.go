@@ -91,7 +91,7 @@ func (s *Service) event(ctx context.Context, slug string, u *auth.User) (db.Even
 	return ev, m, nil
 }
 
-// judgeEvent loads an event the user judges.
+// judgeEvent loads an active event for a judge's administrative action.
 func (s *Service) judgeEvent(ctx context.Context, slug string, u *auth.User) (db.Event, error) {
 	if u == nil {
 		return db.Event{}, ErrUnauthenticated
@@ -102,6 +102,9 @@ func (s *Service) judgeEvent(ctx context.Context, slug string, u *auth.User) (db
 	}
 	if !m.IsJudge {
 		return db.Event{}, ErrForbidden
+	}
+	if ev.Status != StatusActive {
+		return db.Event{}, fmt.Errorf("%w: ивент завершён", ErrConflict)
 	}
 	return ev, nil
 }

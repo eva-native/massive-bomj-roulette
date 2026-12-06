@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from './client'
+import { eventKeys } from './events'
 import type { AppConfig, DevLoginRequest, Me } from './types.gen'
 
 export const queryKeys = {
@@ -50,6 +51,11 @@ export function useLogout() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => api<void>('/auth/logout', { method: 'POST' }),
-    onSuccess: () => qc.setQueryData(queryKeys.me, null),
+    onSuccess: async () => {
+      await qc.cancelQueries({ queryKey: queryKeys.me, exact: true })
+      qc.setQueryData(queryKeys.me, null)
+      // Event details, lists and player boards carry viewer-specific permissions.
+      void qc.resetQueries({ queryKey: eventKeys.list })
+    },
   })
 }

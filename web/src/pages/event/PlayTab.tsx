@@ -25,5 +25,5 @@ function Board({ slug, playerId }: { slug: string; playerId: number | undefined 
   const view = usePlayer(slug, playerId)
   if (view.isPending) return <Loading />
   if (view.isError) return <ErrorText error={view.error} />
-  return <PlayerBoard event={event} view={view.data} />
+  return <PlayerBoard key={`${slug}:${playerId}`} event={event} view={view.data} />
 }

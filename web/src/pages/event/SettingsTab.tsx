@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Navigate, useBlocker } from 'react-router'
+import { Link, useBlocker } from 'react-router'
 import { inviteLink, useItems, useNewInvite, useUpdateEvent } from '@/api/events'
 import { exportUrl, useFinishEvent } from '@/api/play'
+import { useMe } from '@/api/hooks'
 import type { EventDetail, ItemDef, SpinsRow } from '@/api/types.gen'
 import { Button } from '@/components/Button'
 import { buttonClass } from '@/components/buttonClass'
@@ -10,6 +11,9 @@ import { Card, ErrorText, Field, Input, Loading, Select } from '@/components/ui'
 import { forgetBroken, isPictureLink, useBrokenImages } from '@/lib/brokenImages'
 import { kindLabels } from '@/lib/items'
 import { DEFAULT_WHEEL_SECONDS } from '@/lib/wheel'
+import { useDisplayPref } from '@/lib/displayPrefs'
+import { useDisplayName, useTheme } from '@/mocks/mbrUiMocks'
+import { showNotice } from '@/lib/notice'
 
 /** The server's default for a speed record (game.DefaultRecordPoints). */
 const DEFAULT_RECORD_POINTS = 5
@@ -17,9 +21,57 @@ import { useEventContext } from './context'
 
 export function SettingsTab() {
   const { event } = useEventContext()
+  const { data: me } = useMe()
+  const [theme, setTheme] = useTheme()
+  return <div className="w-full max-w-3xl space-y-6">
+    <Card className="space-y-4 p-5">
+      <h2 className="border-b border-base pb-3 text-sm font-bold uppercase tracking-wider">Профиль и интерфейс</h2>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {me && <NicknameForm key={`${event.slug}:${me.id}`} slug={event.slug} userId={me.id} name={me.name} />}
+        <div className="space-y-1.5">
+          <div className="text-xs text-sub">Тема оформления</div>
+          <div className="flex gap-2">
+            {([['dark', 'Тёмная'], ['light', 'Светлая']] as const).map(([value, label]) =>
+              <button key={value} type="button" className="surface-2 filter-pill flex-1" aria-pressed={theme === value} onClick={() => setTheme(value)}>{label}</button>)}
+          </div>
+        </div>
+      </div>
+    </Card>
+    <Card className="space-y-4 p-5">
+      <h2 className="border-b border-base pb-3 text-sm font-bold uppercase tracking-wider">Отображение и уведомления</h2>
+      <DisplayOption setting="compact" label="Компактный режим таблиц" hint="Уменьшает вертикальные отступы строк в таблице лидеров" />
+      <DisplayOption setting="judgeBadge" label="Уведомления о новых заявках судьи" hint="Показывать бейдж в шапке при поступлении отчётов" />
+      <DisplayOption setting="timerHint" label="Автоподстановка таймера" hint="Подсказывать перенос времени при остановке сессии" />
+    </Card>
+    {event.me?.isJudge && <JudgeSettings />}
+    <Link to="/" className={buttonClass('secondary')}>К списку ивентов</Link>
+  </div>
+}
+
+function NicknameForm({ slug, userId, name }: { slug: string; userId: number; name: string }) {
+  // TODO [MBR-MOCK]: В шапке используется локальное имя; нужен PATCH профиля.
+  const [saved, setSaved] = useDisplayName(slug, userId)
+  const [draft, setDraft] = useState<string>()
+  return <form className="space-y-1.5" onSubmit={(e) => {
+    e.preventDefault()
+    if (draft?.trim()) {
+      setSaved(() => draft.trim())
+      showNotice(`Никнейм изменён на ${draft.trim()}`, 'success')
+    }
+    setDraft(undefined)
+  }}>
+    <label htmlFor="settings-nickname" className="block text-xs text-sub">Отображаемый никнейм</label>
+    <div className="flex gap-2">
+      <Input id="settings-nickname" maxLength={76} required value={draft ?? (saved || name)} onChange={(e) => setDraft(e.target.value)} className="min-w-0 text-xs" />
+      <Button type="submit" aria-label="Сохранить никнейм" className="px-3 text-xs">Сохранить</Button>
+    </div>
+  </form>
+}
+
+function JudgeSettings() {
+  const { event } = useEventContext()
   const items = useItems(event.slug)
 
-  if (!event.me?.isJudge) return <Navigate to=".." replace />
   if (items.isPending) return <Loading />
   if (items.isError && !items.data) return <ErrorText error={items.error} />
   // The form keeps its own state; it starts from the saved values of this event.
@@ -28,7 +80,7 @@ export function SettingsTab() {
     ['spins', 'Крутки'], ['items', 'Предметы'], ['export', 'Экспорт и завершение'],
   ]
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex w-full max-w-3xl flex-col gap-4">
       <ErrorText error={items.error} />
       <nav aria-label="Разделы настроек" className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
         {sections.filter(([id]) => event.status === 'active' || id === 'export').map(([id, label]) => (
@@ -39,6 +91,14 @@ export function SettingsTab() {
       <EventActions event={event} />
     </div>
   )
+}
+
+function DisplayOption({ setting, label, hint }: { setting: Parameters<typeof useDisplayPref>[0]; label: string; hint: string }) {
+  const [enabled, setEnabled] = useDisplayPref(setting)
+  return <label className="touch-target flex cursor-pointer items-center justify-between gap-3 border-t border-base pt-3 text-sm first-of-type:border-t-0 first-of-type:pt-0">
+    <span><span className="block font-medium">{label}</span><span className="text-xs text-dim">{hint}</span></span>
+    <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+  </label>
 }
 
 /** Export and finishing the event. */
@@ -181,10 +241,10 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
 
       <Card id="settings-pool" className="flex flex-col gap-3">
         <h2 className="font-semibold">Пул и вступление</h2>
-        <Field label="Кто добавляет игры">
+        <Field label="Кто управляет играми и фильмами">
           <Select value={judgeSubmissions ? 'judge' : 'participants'} onChange={(e) => setJudgeSubmissions(e.target.value === 'judge')}>
-            <option value="participants">Участники добавляют свои игры</option>
-            <option value="judge">Судья добавляет игры от имени участников</option>
+            <option value="participants">Участники и судья</option>
+            <option value="judge">Только судья (игры — от имени участников)</option>
           </Select>
         </Field>
         <Field label="Последний день приёма игр" hint="Включительно, по калининградскому времени (UTC+2). Без даты срок не ограничен. Судья может добавлять игры после срока.">
@@ -325,7 +385,7 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
         ))}
       </Card>
 
-      <div className="sticky bottom-2 z-30 flex flex-col gap-2 rounded-xl border border-stone-300 bg-white p-3 shadow-lg dark:border-stone-700 dark:bg-stone-900">
+      <div className="surface sticky bottom-2 z-30 flex flex-col gap-2 rounded-lg p-3">
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={!dirty || !title.trim() || update.isPending}>
             {update.isPending ? 'Сохранение…' : 'Сохранить'}

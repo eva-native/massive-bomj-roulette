@@ -1,16 +1,17 @@
+import { useIsMutating, useQueryClient } from '@tanstack/react-query'
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useGames, useItems } from '@/api/events'
 import { useMe } from '@/api/hooks'
 import { playKeys, useQueue, useChoose, useFinish, usePlayTime, useSpin, useUpdatePlayTime } from '@/api/play'
-import { MaxReview, type EventDetail, type ItemView, type OutcomePreview, type PlayerView, type PlaythroughView, type PlayTime as SavedPlayTime, type SpinResult, type StepView, type TurnView } from '@/api/types.gen'
+import { MaxReview, type EventDetail, type Game, type ItemView, type OutcomePreview, type PlayerView, type PlaythroughView, type PlayTime as SavedPlayTime, type StepView, type TurnView } from '@/api/types.gen'
 import { Button } from '@/components/Button'
-import { Wheel } from '@/components/Wheel'
 import { DurationInput } from '@/components/DurationInput'
-import { GameCover } from '@/components/GameCover'
+import { CatalogArt } from '@/components/CatalogArt'
 import { ReviewCounter, ReviewText } from '@/components/Review'
-import { Badge, Card, ErrorText, Field, Input, Textarea } from '@/components/ui'
+import { Badge, Card, ErrorText, Field, Textarea } from '@/components/ui'
 import { cn } from '@/lib/cn'
+import { useDisplayPref } from '@/lib/displayPrefs'
 import { dropFinishDraft, finishKey, useFinishDraft, type Outcome } from '@/lib/finishDraft'
 import { formatHours, hmsToHours, hoursToHMS, type HMS } from '@/lib/hours'
 import { kindLabels } from '@/lib/items'
@@ -18,12 +19,15 @@ import { plural } from '@/lib/plural'
 import { blankValue, waitingFirst } from '@/lib/itemState'
 import { timerKey, useLocalTimer } from '@/lib/localTimer'
 import { reviewTooLong } from '@/lib/review'
-import { wheelNames, wheelSeconds } from '@/lib/wheel'
+import { showNotice } from '@/lib/notice'
+import { finishProof, ratingLabels, useReportMeta } from '@/mocks/mbrUiMocks'
+import { useGameSubmissionAccess } from '../poolAccess'
 import { ItemCard } from './ItemCard'
 import { EditPlaythrough, UndoStep } from './JudgeTools'
 import { JudgeDecision } from './JudgeDecision'
 import { PlayTime } from './PlayTime'
 import { EditReview } from './EditReview'
+import { TurnWheel, type RealRoll } from './TurnWheel'
 
 const stepNames: Record<string, string> = {
   spin_items: 'Колесо эффектов и бонусов',
@@ -35,13 +39,6 @@ const stepNames: Record<string, string> = {
   spin_movie: 'Киноколесо',
   play: 'Игра',
 }
-
-/**
- * The wheel on the board: up to 560 px, the full card width on a phone. The
- * wheel is the centre of a turn, and at this size alphapve's 37 items fit as
- * text. The OBS overlay keeps its own, smaller wheel.
- */
-const BOARD_WHEEL = 'max-w-[560px]'
 
 const reasonNames: Record<string, string> = {
   start: 'начало ивента',
@@ -57,171 +54,160 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
   // While the wheel turns we show the spin's snapshot, not the live data,
   // so a refetch in the middle does not cut the animation. The board stays
   // as it was before the spin, so the result shows only once the wheel stops.
-  const [spinning, setSpinning] = useState<{ result: SpinResult; done: boolean; before: PlayerView } | null>(null)
-  const view = spinning && !spinning.done ? spinning.before : live
+  const [spinning, setSpinning] = useState<(RealRoll & { done: boolean }) | null>(null)
+  const [beforeSpin, setBeforeSpin] = useState<PlayerView>()
+  const roll = spinning && !spinning.done ? spinning : null
+  const view = roll?.before ?? beforeSpin ?? live
+  const rolling = spin.isPending || Boolean(roll)
   const { data: me } = useMe()
   const turn = view.turn
   const isJudge = event.me?.isJudge ?? false
+  const active = event.status === 'active'
+  const own = me?.id === view.player.id
+  const ownParticipant = own && Boolean(event.me?.isParticipant)
   // Judges may fill any field; the owner fills player fields; others only look.
-  const queue = useQueue(event.slug, isJudge && event.status === 'active')
-  const decision = queue.data?.find((e) => e.kind === 'playthrough' && e.id === turn?.playthrough?.id)
-  const editAs = isJudge ? 'judge' : me?.id === view.player.id ? 'player' : null
-
+  const queue = useQueue(event.slug, isJudge && active)
+  const decision = isJudge && active && turn?.waiting
+    ? queue.data?.find((e) => e.kind === 'playthrough' && e.id === turn.playthrough?.id) : undefined
+  const editAs = !active || rolling ? null : isJudge ? 'judge' : ownParticipant ? 'player' : null
+  const canUse = active && ownParticipant && Boolean(turn) && !rolling
+  const { data: games } = useGames(event.slug)
+  const items = useItems(event.slug).data ?? []
   const doSpin = (stepId: number) => {
-    spin.mutate(stepId, { onSuccess: (result) => setSpinning({ result, done: false, before: live }) })
+    setSpinning(null)
+    setBeforeSpin(live)
+    spin.mutate(stepId, {
+      onSuccess: (result) => setSpinning({ result, done: false, before: live }),
+      onSettled: () => setBeforeSpin(undefined),
+    })
   }
   const finishSpin = () => {
-    if (!spinning) return
-    setSpinning({ ...spinning, done: true })
-    qc.setQueryData(playKeys.player(event.slug, view.player.id), spinning.result.view)
+    if (!roll) return
+    setSpinning({ ...roll, done: true })
+    qc.setQueryData<PlayerView>(playKeys.player(event.slug, view.player.id), (current) =>
+      !current || sameTurnStep(current.turn, roll.before.turn) ? roll.result.view : current)
+    void qc.invalidateQueries({ queryKey: ['events', event.slug] })
   }
 
-  // Whose board it is, apart from who may edit: a judge who plays fills their own fields too.
-  const own = me?.id === view.player.id
-  const reviewSlug = own && event.me?.isParticipant && event.status === 'active' ? event.slug : null
-  const onGame = waitingFirst(turn?.items ?? [], { own, canAct: view.canAct })
+  const reviewSlug = ownParticipant && active ? event.slug : null
+  const onGame = waitingFirst(turn?.items ?? [], { own: active && ownParticipant, canAct: canUse })
 
   // Once the judge confirms a game, the outcome form kept for it in this browser is done with.
   useEffect(() => {
     if (!own) return
     for (const pt of live.history) if (pt.confirmed) dropFinishDraft(finishKey(event.slug, pt.id))
   }, [own, live.history, event.slug])
-  const resultRef = useRef<HTMLParagraphElement>(null)
   const actionArea = useRef<HTMLDivElement>(null)
   const finishSubmitted = useRef(false)
-  useLayoutEffect(() => {
-    // An update from SSE must not steal focus. A local spin or submitted form may
-    // move it only if the previous control disappeared, leaving focus on the body.
-    if (document.activeElement !== document.body) return
-    if (spinning?.done) resultRef.current?.focus()
-  }, [spinning?.done])
   useLayoutEffect(() => {
     if (!turn?.waiting || !finishSubmitted.current) return
     finishSubmitted.current = false
     if (document.activeElement === document.body) actionArea.current?.querySelector<HTMLElement>('[data-turn-waiting]')?.focus()
   }, [turn?.waiting])
   const groups = turn ? stepGroups(turn) : []
-  const side = onGame.length > 0 || view.pocket.length > 0
-  const sharedHint = view.canAct ? sharedPocketHint(view.pocket) : null
+  const sharedHint = canUse ? sharedPocketHint(view.pocket) : null
+  const currentGame = turn?.playthrough
+  const catalogGame = games?.find((game) => game.id === currentGame?.gameId)
+  const playing = Boolean(currentGame && (!turn?.current || turn.current.kind === 'play'))
+  const activePlay = active && turn?.current?.kind === 'play' && currentGame && !turn.waiting && view.canAct
+  const result = spinning?.done && sameTurnStep(turn, spinning.result.view.turn) ? spinning.result.label : null
+  const resultRef = useRef<HTMLParagraphElement>(null)
+  useLayoutEffect(() => {
+    if (result && (document.activeElement === document.body || document.activeElement?.hasAttribute('data-spin-trigger'))) {
+      resultRef.current?.focus()
+    }
+  }, [result])
+  const effectNames = onGame.filter(({ item }) => !item.blocked).map(({ item }) => item.name)
+  const effects = (
+    <section className="order-2 space-y-3 border-t border-base bg-[var(--bg-surface-2)] p-5">
+      <header className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-sub">{currentGame ? 'Действующие на игру эффекты' : 'Выпало в этом ходу'}</h3>
+        <span className="font-mono text-xs text-dim">{onGame.length} предм.</span>
+      </header>
+      {onGame.length === 0 && <p className="text-xs text-sub">Нет действующих эффектов.</p>}
+      <div className="catalog-grid empty:hidden">{byKind(onGame).map(({ kind, items: group }, _, groups) => (
+        <Fragment key={kind}>
+          {groups.length > 1 && <h4 className="sr-only">{kindLabels[kind] ?? kind}</h4>}
+          {group.map(({ item, waits }) => (
+            <ItemCard key={item.id} slug={event.slug} item={item} definition={items.find(({ id }) => id === item.defId)}
+              members={event.members} editAs={editAs} canUse={canUse} compact waits={waits} />
+          ))}
+        </Fragment>
+      ))}</div>
+    </section>
+  )
 
   return (
     <div ref={actionArea} onSubmitCapture={(e) => {
       if (e.target instanceof HTMLFormElement && e.target.hasAttribute('data-finish-form')) finishSubmitted.current = true
-    }} className="flex flex-col gap-4">
-      <div className="flex items-baseline justify-between gap-3">
+    }} className="flex flex-col gap-5 sm:gap-6">
+      {!own && <div className="flex items-baseline justify-between gap-3">
         <h2 className="text-xl font-semibold">{view.player.name}</h2>
-        <span className="text-2xl font-bold" title="Очки">
+        <span className="font-mono text-2xl font-bold" title="Очки">
           {view.points} {plural(view.points, 'очко', 'очка', 'очков')}
         </span>
+      </div>}
+      <div className="surface flex flex-col justify-between gap-2 rounded-lg p-1.5 sm:flex-row sm:items-center sm:p-2">
+        <ol aria-label="Фазы хода" className="grid min-w-0 grid-cols-2 gap-1.5 text-xs sm:flex">
+          <li aria-current={turn && !playing ? 'step' : undefined} className={cn('rounded-md border border-transparent px-3 py-2 text-sub', turn && !playing && 'accent-tag border-current')}>1. Крутка колеса</li>
+          <li aria-current={playing ? 'step' : undefined} className={cn('flex min-w-0 items-center gap-2 rounded-md border border-transparent px-3 py-2 text-sub', playing && 'accent-tag border-current')}>
+            <span className="shrink-0">2. Прохождение</span>
+            {currentGame && <span className="surface-2 hidden min-w-0 truncate rounded px-1.5 py-0.5 font-mono text-[11px] text-sub sm:inline" aria-hidden>{currentGame.game}</span>}
+          </li>
+        </ol>
+        {turn && <span className="hidden px-2 font-mono text-xs text-dim md:block">Ход игрока: #{turn.number} · {reasonNames[turn.reason]}</span>}
       </div>
-
-      {/*
-        From 1024 px two columns: on the left what the player does now (the turn, the wheel or
-        the game with its timer and form, the history); on the right, sticky, what works on the
-        game and the pocket. Narrower, one column in the order game → items on it → wheel or
-        form → pocket → history. The column wrappers are `display: contents` there, so their
-        blocks take the `order` of a single grid.
-      */}
-      <div className={cn('grid grid-cols-1 gap-4', side && 'lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start')}>
-        <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-4">
-          {turn && (
-            <Card className="order-1 flex flex-col gap-4">
-              <h3 className="font-semibold">
-                Ход {turn.number} <span className="font-normal text-muted">· {reasonNames[turn.reason]}</span>
-              </h3>
-              <StepList turn={turn} groups={groups} />
-              {turn.playthrough && <GameHeader playthrough={turn.playthrough} />}
-            </Card>
-          )}
-
-          {turn && (
-            // Empty (nothing to do, nothing to show) is hidden, so no blank card stays behind.
-            <Card className="order-3 flex flex-col gap-4 empty:hidden has-[>.sr-only:only-child]:hidden">
-              <p ref={resultRef} tabIndex={-1} role="status" className={spinning?.done
-                ? 'rounded-lg bg-amber-100 px-3 py-2 text-center font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200'
-                : 'sr-only'}>
-                {spinning?.done ? `Выпало: ${spinning.result.label}` : ''}
-              </p>
-              {spinning && !spinning.done ? (
-                <div className="flex flex-col items-center gap-3">
-                  <Wheel
-                    sectors={spinning.result.wheel.sectors}
-                    target={spinning.result.result}
-                    seconds={wheelSeconds(event.settings, spinning.result.wheel.kind)}
-                    icons={event.settings.icons}
-                    name={wheelNames[spinning.result.wheel.kind]}
-                    className={BOARD_WHEEL}
-                    onStop={finishSpin}
-                  />
-                  <p role="status" className="text-sm text-muted">Крутится…</p>
-                </div>
-              ) : (
-                <>
-                  {turn.playthrough?.rejected && <p role="status" className="text-sm text-danger">Судья отклонил итог{turn.playthrough.rejectReason ? `: ${turn.playthrough.rejectReason}` : ''}. Исправьте и отправьте снова.</p>}
-                  {(!decision || Boolean(turn.waiting)) && <CurrentStep
-                    event={event}
-                    view={view}
-                    turn={turn}
-                    groups={groups}
-                    spinPending={spin.isPending}
-                    onSpin={(id) => {
-                      setSpinning(null)
-                      doSpin(id)
-                    }}
-                  />}
-                  {decision && <JudgeDecision entry={decision} />}
-                </>
-              )}
-              <ErrorText error={spin.error} />
-              {isJudge && event.status === 'active' && <UndoStep slug={event.slug} playerId={view.player.id} turn={turn} />}
-            </Card>
-          )}
-
-          <History className="order-5" view={view} judgeSlug={isJudge && event.status === 'active' ? event.slug : null} reviewSlug={reviewSlug} />
-        </div>
-
-        {side && (
-          <div className="contents lg:sticky lg:top-4 lg:flex lg:max-h-[calc(100vh-2rem)] lg:min-w-0 lg:flex-col lg:gap-4 lg:overflow-y-auto">
-            {onGame.length > 0 && (
-              <section className="order-2 flex flex-col gap-2">
-                {/* The title says what is true now: before the game is chosen, there is no game to work on. */}
-                <h3 className="font-semibold">{turn?.playthrough ? `Действует на «${turn.playthrough.game}»` : 'Выпало в этом ходу'}</h3>
-                {byKind(onGame).map(({ kind, items }, _, groups) => (
-                  <div key={kind} className="flex flex-col gap-2">
-                    {groups.length > 1 && <h4 className="text-sm font-medium text-muted">{kindLabels[kind] ?? kind}</h4>}
-                    {items.map(({ item, waits }) => (
-                      <ItemCard key={item.id} slug={event.slug} item={item} members={event.members} editAs={editAs} canUse={view.canAct} compact waits={waits} />
-                    ))}
-                  </div>
-                ))}
-              </section>
-            )}
-
-            {view.pocket.length > 0 && (
-              <section className="order-4 flex flex-col gap-2">
-                <h3 className="font-semibold">Карман</h3>
-                <p className="-mt-1 text-xs text-muted">Бонусы на потом: применяй их к игре или крутке, когда понадобятся.</p>
-                {sharedHint && <p className="text-xs text-muted">Применить бонусы из кармана {sharedHint}</p>}
-                {groupPocket(view.pocket).map(({ item, count }) => (
-                  <ItemCard
-                    key={item.id}
-                    slug={event.slug}
-                    item={item}
-                    members={event.members}
-                    editAs={null}
-                    canUse={view.canAct}
-                    compact
-                    count={count}
-                    hideHint={sharedHint !== null}
-                  />
-                ))}
-              </section>
-            )}
+      {result && <p ref={resultRef} tabIndex={-1} role="status" className="surface-2 rounded-md px-4 py-3 text-sm font-semibold">Выпало: {result}</p>}
+      {!turn && <Card className="text-sm text-sub">Текущего хода нет.</Card>}
+      {!playing ? <>
+        {turn && <StepList turn={turn} groups={groups} />}
+        {!rolling && turn?.waiting && <TurnWaiting>
+          {active && turn.current?.kind === 'spin_game' && !turn.wheel
+            ? <EmptyGameWheel event={event} games={games} viewerId={me?.id} ownParticipant={ownParticipant} />
+            : turn.waiting}
+        </TurnWaiting>}
+        {!rolling && turn?.current?.kind.startsWith('choose_') && <ChoiceStep slug={event.slug} step={turn.current} canAct={active && view.canAct} />}
+        {(roll || turn?.wheel) && <TurnWheel slug={event.slug} settings={event.settings} view={view} active={active} games={games ?? []}
+          roll={roll} pending={spin.isPending} error={spin.error} onSpin={doSpin} onStop={finishSpin} />}
+        {!!onGame.length && effects}
+      </> : <>
+        {currentGame?.rejected && <p role="status" className="text-sm text-danger">Судья отклонил итог{currentGame.rejectReason ? `: ${currentGame.rejectReason}` : ''}.{activePlay && ' Исправьте и отправьте снова.'}</p>}
+        {activePlay && turn?.current ? <PlayStep event={event} view={view} playthrough={currentGame} rating={catalogGame?.rating} stepId={turn.current.id} effects={effects} effectNames={effectNames} /> : <>
+          {currentGame && <PlayingPanel playthrough={currentGame} rating={catalogGame?.rating} timer={<OtherPlayTime slug={event.slug} playerId={view.player.id} active={active} />} effects={effects} />}
+          {turn?.waiting && <TurnWaiting>{turn.waiting}</TurnWaiting>}
+          {decision && <Card className="p-0"><JudgeDecision entry={decision} /></Card>}
+        </>}
+      </>}
+      {turn && isJudge && active && <UndoStep slug={event.slug} playerId={view.player.id} turn={turn} disabled={rolling} />}
+      <section className="flat-panel order-4 flex flex-col gap-2">
+        <header className="flex items-center justify-between gap-2 border-b border-base pb-3">
+          <div>
+            <h3 className="text-sm font-bold uppercase tracking-wider">Карман (Инвентарь игрока)</h3>
+            <p className="text-xs text-dim">Бонусы для игр и круток</p>
           </div>
-        )}
-      </div>
+          <span className="shrink-0 font-mono text-xs text-sub">{view.pocket.length} предм.</span>
+        </header>
+        {sharedHint && <p className="text-xs text-muted">Применить бонусы из кармана {sharedHint}</p>}
+        {!view.pocket.length && <p className="text-sm text-muted">Карман пуст.</p>}
+        <div className="catalog-grid">{groupPocket(view.pocket).map(({ item, count }) => (
+          <ItemCard key={item.id} slug={event.slug} item={item} definition={items.find(({ id }) => id === item.defId)} members={event.members} editAs={null}
+            canUse={canUse} compact count={count} hideHint={sharedHint !== null} />
+        ))}</div>
+      </section>
+      <History className="order-5" slug={event.slug} view={view} judgeSlug={isJudge && active ? event.slug : null} reviewSlug={reviewSlug} />
     </div>
   )
+}
+
+function sameTurnStep(first: TurnView | null, second: TurnView | null) {
+  return first?.id === second?.id && first?.current?.id === second?.current?.id &&
+    first?.current?.kind === second?.current?.kind && first?.playthrough?.id === second?.playthrough?.id &&
+    first?.playthrough?.outcome === second?.playthrough?.outcome && first?.waiting === second?.waiting &&
+    first?.steps.length === second?.steps.length &&
+    (first?.steps.every((step, index) => {
+      const other = second?.steps[index]
+      return other?.id === step.id && other.done === step.done && other.result === step.result
+    }) ?? true)
 }
 
 /** The items on the game by kind, in the order effects, drop debuffs, bonuses; each keeps its order (waiting first). */
@@ -260,18 +246,29 @@ function sharedPocketHint(pocket: ItemView[]): string | null {
   return hint
 }
 
-/** The game of the turn: cover, title, HLTB hours and base points. */
-function GameHeader({ playthrough }: { playthrough: PlaythroughView }) {
+function PlayingPanel({ playthrough, rating, timer, effects }: {
+  playthrough: Pick<PlaythroughView, 'game' | 'coverUrl' | 'basePoints' | 'hltbHours'>
+  rating?: number; timer: ReactNode; effects: ReactNode
+}) {
   return (
-    <div className="flex items-center gap-3">
-      <GameCover url={playthrough.coverUrl} title={playthrough.game} size="lg" />
-      <div>
-        <p className="text-lg font-semibold">{playthrough.game}</p>
-        <p className="text-sm text-muted">
-          <span title="Базовые очки: часы HLTB, рейтинг и год игры">база {playthrough.basePoints}</span> · {playthrough.hltbHours} ч HLTB
-        </p>
+    <section className="surface overflow-hidden rounded-lg">
+      <div className="order-1 grid items-center gap-6 p-5 lg:grid-cols-12">
+        <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center lg:col-span-7">
+          <div className="w-full shrink-0 overflow-hidden rounded-md border border-base sm:w-48"><CatalogArt cover={playthrough.coverUrl} title={playthrough.game} /></div>
+          <div className="min-w-0 space-y-2">
+            <p className="accent-tag inline-block rounded border border-current px-2 py-0.5 font-mono text-[11px] uppercase tracking-wider">Текущая игра</p>
+            <h2 className="text-xl leading-tight font-bold">{playthrough.game}</h2>
+            <div className="flex flex-wrap gap-2 font-mono text-xs">
+              <span className="surface-2 rounded px-2 py-0.5">База: {playthrough.basePoints} {plural(playthrough.basePoints, 'очко', 'очка', 'очков')}</span>
+              <span className="surface-2 rounded px-2 py-0.5 text-sub">{playthrough.hltbHours} ч HLTB</span>
+              <span className="surface-2 rounded px-2 py-0.5 accent-warn">★ {rating === undefined ? '—' : (rating / 10).toFixed(1)}</span>
+            </div>
+          </div>
+        </div>
+        <div className="min-w-0 lg:col-span-5">{timer}</div>
       </div>
-    </div>
+      {effects}
+    </section>
   )
 }
 
@@ -310,9 +307,12 @@ function groupCount(g: StepGroup): string {
 
 function StepList({ turn, groups }: { turn: TurnView; groups: StepGroup[] }) {
   const results = turn.steps.filter((st) => st.done && st.result).map((st) => st.result)
+  const current = groups.find((group) => group.current >= 0)
   return (
     <div className="flex flex-col gap-2">
-      <ol className="flex flex-wrap gap-2 text-xs">
+      {current && current.steps.length > 1 && turn.current?.kind.startsWith('spin_') &&
+        <p className="text-xs text-sub">Крутка {current.current + 1} из {current.steps.length} · {stepNames[turn.current.kind]?.toLowerCase()}</p>}
+      <ol aria-label="Шаги хода" className="flex flex-wrap gap-2 text-xs">
         {groups.map((g) => {
           const first = g.steps[0]!
           const state = g.current >= 0 ? 'current' : g.done > 0 ? 'started' : 'ahead'
@@ -320,14 +320,14 @@ function StepList({ turn, groups }: { turn: TurnView; groups: StepGroup[] }) {
             <li
               key={first.id}
               className={cn(
-                'rounded-full border px-2 py-1',
-                state === 'started' && 'border-stone-300 bg-stone-100 text-stone-600 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300',
-                state === 'current' && 'border-amber-500 bg-amber-50 font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200',
-                state === 'ahead' && 'border-dashed border-stone-300 text-muted dark:border-stone-700',
+                'rounded-md border px-2 py-1',
+                state === 'started' && 'surface-2 text-sub',
+                state === 'current' && 'accent-tag border-[var(--accent-primary)] font-medium',
+                state === 'ahead' && 'border-dashed border-base text-sub',
               )}
             >
               {chipShort[first.kind] ?? stepNames[first.kind] ?? first.kind}
-              {groupCount(g)}
+                <span className="font-mono">{groupCount(g)}</span>
               {/* Who added the step, readable on a phone too (a tooltip is not). */}
               {first.addedBy && <span className="font-normal"> · от «{first.addedBy}»</span>}
             </li>
@@ -339,75 +339,43 @@ function StepList({ turn, groups }: { turn: TurnView; groups: StepGroup[] }) {
   )
 }
 
-function CurrentStep({
-  event,
-  view,
-  turn,
-  groups,
-  spinPending,
-  onSpin,
-}: {
-  event: EventDetail
-  view: PlayerView
-  turn: TurnView
-  groups: StepGroup[]
-  spinPending: boolean
-  onSpin: (stepId: number) => void
-}) {
-  const step = turn.current
-  if (turn.waiting) {
-    return <p data-turn-waiting tabIndex={-1} role="status" className="rounded-lg bg-stone-100 px-3 py-2 text-center text-sm dark:bg-stone-800">{turn.waiting}{step?.kind === 'spin_game' && !turn.wheel && <> · <Link to={`/e/${event.slug}/games`} className="text-link underline">Добавить игры в пул</Link></>}</p>
-  }
-  if (!step) return null
+function TurnWaiting({ children }: { children: ReactNode }) {
+  return <p data-turn-waiting tabIndex={-1} role="status" className="surface-2 rounded-lg px-3 py-2 text-center text-sm">
+    {children}
+  </p>
+}
 
-  if (step.kind.startsWith('spin_')) {
-    const spinButton = view.canAct && (
-      <Button onClick={() => onSpin(step.id)} disabled={spinPending}>
-        {spinPending ? 'Крутим…' : 'Крутить'}
-      </Button>
-    )
-    // «Крутка 2 из 3 · колесо эффектов и бонусов» when this spin is one of several in a row.
-    const g = groups.find((x) => x.current >= 0)
-    const title = g && g.steps.length > 1 ? `Крутка ${g.current + 1} из ${g.steps.length} · ${stepNames[step.kind]?.toLowerCase()}` : stepNames[step.kind]
-    return (
-      <div className="flex flex-col items-center gap-3">
-        <p className="font-medium">{title}</p>
-        {/* The button goes right under the wheel, before the list of what is on it. */}
-        {turn.wheel ? (
-          <Wheel
-            sectors={turn.wheel.sectors}
-            target={null}
-            icons={event.settings.icons}
-            action={spinButton || undefined}
-            name={wheelNames[turn.wheel.kind]}
-            className={BOARD_WHEEL}
-          />
-        ) : (
-          spinButton
-        )}
-      </div>
-    )
+function EmptyGameWheel({ event, games, viewerId, ownParticipant }: {
+  event: EventDetail; games: Game[] | undefined; viewerId: number | undefined; ownParticipant: boolean
+}) {
+  const { isJudge, judgeOnly, closed, atLimit, canWrite } = useGameSubmissionAccess(event, viewerId, games)
+  let hint: string | undefined
+  if (ownParticipant) {
+    if (isJudge && judgeOnly) hint = 'Вы можете внести игру от имени участника.'
+    else if (isJudge) hint = 'Вы можете добавить подходящую игру в пул.'
+    else if (judgeOnly) hint = 'Игры в пул вносит судья от имени участников.'
+    else if (closed) hint = 'Срок приёма игр истёк. Пополнить пул может судья.'
+    else if (atLimit) hint = 'Вы достигли лимита добавленных игр.'
+    else if (canWrite && games) hint = 'Вы можете добавить подходящую игру в пул.'
   }
-  if (step.kind === 'choose_player' || step.kind === 'choose_game' || step.kind === 'choose_item') {
-    return <ChoiceStep slug={event.slug} step={step} canAct={view.canAct} />
-  }
-  if (step.kind === 'play' && turn.playthrough) {
-    return <PlayStep event={event} view={view} playthrough={turn.playthrough} stepId={step.id} />
-  }
-  return null
+  return <>
+    В колесе пока нет подходящих игр. {hint && `${hint} `}
+    <Link to={`/e/${encodeURIComponent(event.slug)}/games`} className="text-link underline">Открыть пул игр</Link>
+  </>
 }
 
 const nothingSaved: SavedPlayTime = { playthrough: 0, totalMs: 0, canEdit: false }
 
-function PlayStep({ event, view, playthrough, stepId }: { event: EventDetail; view: PlayerView; playthrough: PlaythroughView; stepId: number }) {
+function OtherPlayTime({ slug, playerId, active }: { slug: string; playerId: number; active: boolean }) {
+  const saved = usePlayTime(slug, playerId).data ?? nothingSaved
+  return <PlayTime slug={slug} playerId={playerId} saved={active ? saved : { ...saved, canEdit: false }} timer={null} />
+}
+
+function PlayStep({ event, view, playthrough, rating, stepId, effects, effectNames }: {
+  event: EventDetail; view: PlayerView; playthrough: PlaythroughView; rating?: number; stepId: number; effects: ReactNode; effectNames: string[]
+}) {
   const saved = usePlayTime(event.slug, view.player.id).data ?? nothingSaved
-  // The game itself is named above, in the turn's card (GameHeader).
-  return view.canAct ? (
-    // IDs are local to an event: remount both the timer and draft when either changes.
-    <OwnPlay key={`${event.slug}:${playthrough.id}`} slug={event.slug} playerId={view.player.id} playthrough={playthrough} stepId={stepId} saved={saved} />
-  ) : (
-    <PlayTime slug={event.slug} playerId={view.player.id} saved={saved} timer={null} />
-  )
+  return <OwnPlay key={`${event.slug}:${playthrough.id}`} slug={event.slug} playerId={view.player.id} playthrough={playthrough} rating={rating} stepId={stepId} saved={saved} effects={effects} effectNames={effectNames} />
 }
 
 /** The player's own game: the timer, the sessions and the outcome form. */
@@ -415,27 +383,52 @@ function OwnPlay({
   slug,
   playerId,
   playthrough,
+  rating,
   stepId,
   saved,
+  effects,
+  effectNames,
 }: {
   slug: string
   playerId: number
   playthrough: PlaythroughView
+  rating?: number
   stepId: number
   saved: SavedPlayTime
+  effects: ReactNode
+  effectNames: string[]
 }) {
   const timer = useLocalTimer(timerKey(slug, playthrough.id))
   const update = useUpdatePlayTime(slug, playerId)
+  const finish = useFinish(slug)
+  const saving = useIsMutating({ mutationKey: playKeys.playTime(slug, playerId), exact: true }) > 0
+  const [reporting, setReporting] = useState(false)
+  const [, setReports] = useReportMeta(slug)
+  const key = finishKey(slug, playthrough.id)
+  const draft = useFinishDraft(key, playthrough.rejected ? playthrough.review : undefined)
   // Time still on the timer is saved before the outcome goes to the judge.
   const saveTimer = async () => {
-    timer.pause()
-    if (timer.ms >= 1000) await update.mutateAsync({ addMs: Math.round(timer.ms) })
-    timer.reset()
+    const ms = timer.pause()
+    if (ms >= 1000) await update.mutateAsync({ addMs: ms })
+    timer.clearSaved(ms)
   }
   return (
     <>
-      <PlayTime slug={slug} playerId={playerId} saved={saved} timer={timer} />
-      <FinishForm slug={slug} playthroughId={playthrough.id} stepId={stepId} totalMs={saved.totalMs + timer.ms} preview={playthrough.preview} rejectedReview={playthrough.rejected ? playthrough.review : undefined} beforeSend={saveTimer} />
+      <PlayingPanel playthrough={playthrough} rating={rating} effects={effects} timer={
+        <PlayTime slug={slug} playerId={playerId} saved={saved} timer={timer} sharedUpdate={update} reporting={reporting}
+          onTime={(ms) => draft[1]({ time: hoursToHMS(ms / 3600000) })}
+          onPause={(ms) => { if (!Object.values(draft[0].time).some(Boolean)) draft[1]({ time: hoursToHMS(ms / 3600000) }) }} />
+      } />
+      <FinishForm draft={draft} totalMs={saved.totalMs + timer.ms} preview={playthrough.preview} error={finish.error ?? update.error} busy={saving || reporting}
+        onSubmit={async ({ outcome, hours, proof, review, rating }) => {
+          setReporting(true)
+          try {
+            await saveTimer()
+            await finish.mutateAsync({ stepId, outcome, hours, proof: finishProof(proof), review })
+            setReports((previous) => ({ ...previous, [`${playerId}:${playthrough.id}`]: { rating, effects: effectNames } }))
+            showNotice(`Отчёт по «${playthrough.game}» отправлен судье`, 'success')
+          } finally { setReporting(false) }
+        }} />
     </>
   )
 }
@@ -448,6 +441,7 @@ function ChoiceStep({ slug, step, canAct }: { slug: string; step: StepView; canA
         {stepNames[step.kind]}
         {step.addedBy && <span className="font-normal text-muted"> · {step.addedBy}</span>}
       </p>
+      {!step.options.length && <p className="text-sm text-sub">Пока нет доступных вариантов.</p>}
       <div className="flex flex-wrap gap-2">
         {step.options.map((o) => (
           <Button key={o.id} variant="secondary" disabled={!canAct || choose.isPending} onClick={() => choose.mutate({ stepId: step.id, choice: o.id })}>
@@ -462,9 +456,9 @@ function ChoiceStep({ slug, step, canAct }: { slug: string; step: StepView; canA
 
 /** The outcomes with what each leads to, in the words of docs/rules («Подсчёт очков»). */
 const outcomeChoices: { value: Outcome; label: string; leads: string }[] = [
-  { value: 'completed', label: 'Прошёл', leads: 'База, скорость (+1 за каждый час быстрее HLTB) и эффекты. Дальше колесо эффектов и бонусов.' },
-  { value: 'dropped', label: 'Дропнул', leads: 'Минус половина базы. Дальше колесо дроп-дебаффов.' },
-  { value: 'tech', label: 'Тех. дроп', leads: 'Без очков и штрафа. Дальше только колесо игр.' },
+  { value: 'completed', label: 'Прошёл', leads: 'База, скорость, возможный рекорд и очки предметов. После подтверждения — колесо эффектов и бонусов.' },
+  { value: 'dropped', label: 'Дропнул', leads: 'Обычно минус половина базы; предметы могут изменить итог. После подтверждения — одна крутка дроп-дебаффов.' },
+  { value: 'tech', label: 'Тех. дроп', leads: 'Игра не запускается или сломана. Без очков и штрафа; после подтверждения — колесо игр, предметы переносятся.' },
 ]
 
 /** Points with their sign, a real minus included: «+43», «−15», «0». */
@@ -487,7 +481,7 @@ function OutcomeChoice({ value, onChange, preview }: { value: Outcome; onChange:
   const id = useId()
   return (
     <fieldset role="radiogroup" className="flex flex-col gap-2 text-sm">
-      <legend className="mb-1 font-medium">Итог</legend>
+      <legend className="sr-only">Итог</legend>
       <div className="grid gap-2 sm:grid-cols-3">
         {outcomeChoices.map((o) => {
           const points = outcomePoints(o.value, preview)
@@ -495,15 +489,13 @@ function OutcomeChoice({ value, onChange, preview }: { value: Outcome; onChange:
             <label
               key={o.value}
               className={cn(
-                'flex cursor-pointer flex-col gap-1 rounded-lg border p-3',
-                value === o.value
-                  ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40'
-                  : 'border-stone-200 hover:border-stone-400 dark:border-stone-800 dark:hover:border-stone-600',
+                'outcome-card flex cursor-pointer flex-col gap-1 rounded-md p-3.5 focus-within:outline-2 focus-within:outline-[var(--accent-primary)]',
               )}
             >
-              <span className="flex items-center gap-2 font-medium">
+              <span className="flex flex-wrap items-center justify-between gap-1 font-semibold text-main">
                 <input
                   type="radio"
+                  className="sr-only"
                   name={`${id}-outcome`}
                   checked={value === o.value}
                   onChange={() => onChange(o.value)}
@@ -511,12 +503,8 @@ function OutcomeChoice({ value, onChange, preview }: { value: Outcome; onChange:
                   aria-describedby={`${points ? `${id}-${o.value}-points ` : ''}${id}-${o.value}-leads`}
                 />
                 <span id={`${id}-${o.value}`}>{o.label}</span>
+                {points && <span id={`${id}-${o.value}-points`} className={cn('font-mono text-xs font-semibold', o.value === 'completed' ? 'text-success' : o.value === 'dropped' ? 'text-danger' : 'text-sub')}>{points}</span>}
               </span>
-              {points && (
-                <span id={`${id}-${o.value}-points`} className="font-semibold">
-                  {points}
-                </span>
-              )}
               <span id={`${id}-${o.value}-leads`} className="text-xs text-muted">
                 {o.leads}
               </span>
@@ -530,28 +518,26 @@ function OutcomeChoice({ value, onChange, preview }: { value: Outcome; onChange:
 
 /** `totalMs` is «Итого по игре» from the time block: saved plus the running session. */
 function FinishForm({
-  slug,
-  playthroughId,
-  stepId,
+  draft,
   totalMs,
   preview,
-  rejectedReview,
-  beforeSend,
+  busy,
+  error,
+  onSubmit,
 }: {
-  slug: string
-  playthroughId: number
-  stepId: number
+  draft: ReturnType<typeof useFinishDraft>
   totalMs: number
   preview: OutcomePreview | undefined
-  rejectedReview: string | undefined
-  beforeSend: () => Promise<void>
+  busy?: boolean
+  error?: Error | null
+  onSubmit: (outcome: { outcome: Outcome; hours: number; proof: string; review: string; rating: number }) => void | Promise<void>
 }) {
-  const finish = useFinish(slug)
-  // Kept in the browser until the judge confirms: a reload or a rejection loses nothing.
-  const [{ outcome, time, proof, review }, setDraft] = useFinishDraft(finishKey(slug, playthroughId), rejectedReview)
+  // TODO [MBR-MOCK]: Оценка из черновика не передаётся в finish; нужен rating в FinishRequest и PlaythroughView.
+  const [{ outcome, time, proof, review, rating = 8 }, setDraft] = draft
   const setOutcome = (outcome: Outcome) => setDraft({ outcome })
   const setTime = (time: HMS) => setDraft({ time })
   const [sending, setSending] = useState(false)
+  const [timerHint] = useDisplayPref('timerHint')
   const hours = hmsToHours(time)
   const hoursRequired = outcome === 'completed'
   const reviewRequired = outcome !== 'tech'
@@ -564,56 +550,70 @@ function FinishForm({
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (hours === null) return
-    // A drop cannot be taken back and costs points: asked once more, with the cost.
+    if (hours === null || missing.length || sending || busy) return
+    // Let the player review the preview before submitting a drop to the judge.
     if (outcome === 'dropped') {
-      const cost = preview ? `${signed(preview.dropped)} ${plural(Math.abs(preview.dropped), 'очко', 'очка', 'очков')}` : 'минус половина базы'
-      if (!confirm(`Дроп: ${cost}, дальше колесо дроп-дебаффов. Отправить?`)) return
+      const points = preview ? `Дроп: ${outcomePoints(outcome, preview)}. ` : ''
+      if (!confirm(`${points}После подтверждения судьёй — одна крутка дроп-дебаффов. Отправить итог?`)) return
     }
     setSending(true)
     try {
-      await beforeSend()
-      finish.mutate({ stepId, outcome, hours, proof, review })
+      await onSubmit({ outcome, hours, proof, review, rating })
+    } catch {
+      // The mutation error stays visible and the draft is kept for another attempt.
     } finally {
       setSending(false)
     }
   }
 
   return (
-    // Fields stay about 60 characters wide, an easy line to read and fill, not the card's full width.
-    <form data-finish-form onSubmit={submit} className="flex max-w-2xl flex-col gap-3 border-t border-stone-200 pt-3 dark:border-stone-800">
+    <form data-finish-form="" onSubmit={submit} className="surface order-3 space-y-5 rounded-lg p-5">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-base pb-3">
+        <h3 className="text-sm font-bold uppercase tracking-wider">Итог прохождения</h3>
+        <span className="text-xs text-dim">Отправка на проверку судье</span>
+      </header>
       <OutcomeChoice value={outcome} onChange={setOutcome} preview={preview} />
       {outcome === 'tech' && (
         <p className="text-xs text-muted">
-          Игра не запускается или сломана. Судья проверит, игра уйдёт из вашего колеса, а эффекты и дебаффы перейдут на новую игру. Опишите проблему
-          ссылкой на скриншот или видео.
+           Можно описать техническую проблему в обзоре. Судья проверит итог.
         </p>
       )}
-      <div className="flex flex-wrap items-end gap-3">
-        <DurationInput label="Время прохождения" required={hoursRequired} value={time} onChange={setTime} />
-        {totalMs >= 1000 && (
-          <Button variant="secondary" onClick={() => setTime(hoursToHMS(totalMs / 3600000))}>
-            Подставить итого: {formatHours(totalMs / 3600000)}
-          </Button>
-        )}
+      <div className="grid gap-5 lg:grid-cols-12">
+        <div className="space-y-2 lg:col-span-4">
+          <DurationInput stacked label="Время прохождения" required={hoursRequired} value={time} onChange={setTime} />
+          {timerHint && totalMs >= 1000 && (
+            <Button variant="secondary" className="font-mono text-xs" onClick={() => setTime(hoursToHMS(totalMs / 3600000))}>
+              Подставить итого: {formatHours(totalMs / 3600000)}
+            </Button>
+          )}
+        </div>
+        <fieldset className="min-w-0 space-y-2 lg:col-span-8">
+          <legend className="sr-only">Оценка игры</legend>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-sub"><span className="accent-warn">★</span> Оценка игры</span>
+            <span className="accent-tag rounded px-2 py-0.5 font-mono text-xs font-semibold" aria-live="polite">{rating} / 10 — {ratingLabels[rating - 1]}</span>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-10">
+            {ratingLabels.map((label, index) => <button key={label} type="button" className="rating-btn surface-2 rounded-md py-2 font-mono text-xs text-sub hover:border-[var(--border-strong)]"
+              onClick={() => setDraft({ rating: index + 1 })} aria-pressed={rating === index + 1} aria-label={`${index + 1} — ${label}`}>{index + 1}</button>)}
+          </div>
+        </fieldset>
       </div>
       {hours === null && <p className="text-xs text-danger">Минуты и секунды — от 0 до 59.</p>}
-      <Field label="Доказательство (ссылка)">
-        <Input type="url" value={proof} onChange={(e) => setDraft({ proof: e.target.value })} placeholder="https://…" />
-      </Field>
       <Field
         label="Обзор"
         required={reviewRequired}
         hint="Пара слов об игре: что понравилось, что нет. Увидят все."
         after={<ReviewCounter text={review} />}
       >
-        <Textarea value={review} required={reviewRequired} onChange={(e) => setDraft({ review: e.target.value })} />
+        <Textarea rows={3} placeholder="Напишите пару слов о впечатлениях от игры..." value={review} required={reviewRequired} onChange={(e) => setDraft({ review: e.target.value })} />
       </Field>
-      <ErrorText error={finish.error} />
-      {/* Saving the timer and sending both count: the click shows it worked at once. */}
-      <Button type="submit" className="self-start" disabled={sending || finish.isPending || missing.length > 0} aria-describedby={missing.length > 0 ? 'finish-missing' : undefined}>
-        {sending || finish.isPending ? 'Отправка…' : 'Отправить судье'}
-      </Button>
+      <ErrorText error={error} />
+      <div className="flex justify-end border-t border-base pt-2">
+        <Button type="submit" className="px-6" disabled={sending || busy || missing.length > 0} aria-describedby={missing.length > 0 ? 'finish-missing' : undefined}>
+          {sending ? 'Отправка…' : 'Отправить судье'}
+        </Button>
+      </div>
       {missing.length > 0 && (
         <p id="finish-missing" className="text-xs text-muted">
           Чтобы отправить: {missing.join(' · ')}
@@ -623,33 +623,36 @@ function FinishForm({
   )
 }
 
-const outcomeNames: Record<string, string> = { completed: 'пройдена', dropped: 'дропнута', tech: 'тех. дроп' }
+const outcomeNames: Record<string, string> = { completed: 'Прошёл', dropped: 'Дропнул', tech: 'Тех. дроп' }
 
-function History({ view, judgeSlug, reviewSlug, className }: { view: PlayerView; judgeSlug: string | null; reviewSlug: string | null; className?: string }) {
+function History({ view, slug, judgeSlug, reviewSlug, className }: {
+  view: PlayerView; slug: string; judgeSlug: string | null; reviewSlug: string | null; className?: string
+}) {
   // The API keeps the current game outside history until the judge closes its turn.
   // Keep its submitted review in this list so it remains editable while waiting.
   const current = view.turn?.playthrough
   const history = current?.outcome ? [current, ...view.history] : view.history
-  if (history.length === 0 && view.entries.length === 0) return null
+  const [reports] = useReportMeta(slug)
+  const [filter, setFilter] = useState('')
+  const shown = history.filter((pt) => !filter || pt.outcome === filter)
   return (
-    <section className={cn('flex flex-col gap-2', className)}>
-      <h3 className="font-semibold">История</h3>
-      <ul className="flex flex-col gap-1">
-        {history.map((pt) => (
-          <li key={pt.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-200 px-3 py-2 text-sm dark:border-stone-800">
-            <span>
-              {pt.game} — {outcomeNames[pt.outcome]}
-              {pt.outcome === 'completed' && ` за ${formatHours(pt.hours)}`}
-              {!pt.confirmed && <Badge>ждёт судью</Badge>}
-            </span>
-            <span className="flex items-center gap-3">
-              {judgeSlug && <EditPlaythrough slug={judgeSlug} pt={pt} />}
-              <span className="font-semibold">{pt.points > 0 ? `+${pt.points}` : pt.points}</span>
-            </span>
-            {pt.review && <ReviewText text={pt.review} />}
+    <section className={cn('flat-panel space-y-4 sm:p-5', className)}>
+      <header className="flex flex-col justify-between gap-3 border-b border-base pb-3 sm:flex-row sm:items-center">
+        <h3 className="text-sm font-bold uppercase tracking-wider">История пройденных игр</h3>
+        <div className="no-scrollbar flex gap-1.5 overflow-x-auto">{Object.entries({ '': 'Все', ...outcomeNames }).map(([value, name]) =>
+          <button key={value} type="button" className="filter-pill shrink-0" aria-pressed={filter === value} onClick={() => setFilter(value)}>{name}</button>)}</div>
+      </header>
+      {!shown.length && <p className="py-4 text-center text-xs text-sub">Записей с таким статусом пока нет.</p>}
+      <ul className="space-y-3">
+        {shown.map((pt) => {
+          const meta = reports[`${view.player.id}:${pt.id}`]
+          return <HistoryRow key={pt.id} title={pt.game} cover={pt.coverUrl} outcome={pt.outcome} hours={pt.hours} points={pt.confirmed ? pt.points : undefined}
+            rating={meta?.rating} effects={meta?.effects} review={pt.review}>
+            {!pt.confirmed && <Badge>ждёт судью</Badge>}
+            {judgeSlug && <EditPlaythrough slug={judgeSlug} pt={pt} />}
             {reviewSlug && <EditReview slug={reviewSlug} pt={pt} />}
-          </li>
-        ))}
+          </HistoryRow>
+        })}
       </ul>
       {view.entries.length > 0 && (
         <details className="text-sm">
@@ -669,4 +672,28 @@ function History({ view, judgeSlug, reviewSlug, className }: { view: PlayerView;
       )}
     </section>
   )
+}
+
+function HistoryRow({ title, cover, outcome, hours, points, rating, effects, review, children }: {
+  title: string; cover: string; outcome: string; hours: number; points?: number; rating?: number; effects?: string[]; review: string; children: ReactNode
+}) {
+  return <li className="surface-2 flex flex-col gap-4 rounded-md p-4 sm:flex-row sm:items-start">
+    <div className="w-full shrink-0 overflow-hidden rounded border border-base sm:w-32"><CatalogArt title={title} cover={cover} subtitle={outcomeNames[outcome]} /></div>
+    <div className="min-w-0 flex-1 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-sm font-bold">{title}</h4>
+        <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+          <span className="surface rounded px-2 py-0.5 text-sub">{formatHours(hours)}</span>
+          <span className="surface rounded px-2 py-0.5 accent-warn">★ {rating === undefined ? '—' : `${rating}/10`}</span>
+          <span className={`surface rounded px-2 py-0.5 ${points === undefined ? 'text-sub' : points < 0 ? 'text-danger' : 'text-success'}`}>{points === undefined ? '—' : signed(points)}</span>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        <span className="surface rounded px-2 py-0.5 text-[11px]">{outcomeNames[outcome]}</span>
+        {(effects ?? ['Эффекты не записаны']).concat(effects?.length === 0 ? ['Без эффектов'] : []).map((name, i) => <span key={`${i}:${name}`} className="surface rounded px-2 py-0.5 text-[11px] text-sub">{name}</span>)}
+      </div>
+      {review && <ReviewText className="text-xs leading-relaxed text-sub" text={review} />}
+      <div className="flex flex-wrap items-center gap-2 empty:hidden">{children}</div>
+    </div>
+  </li>
 }

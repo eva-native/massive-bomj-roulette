@@ -8,7 +8,7 @@ import { emptyHMS, type HMS } from './hours'
  * drops it once the judge confirms the game.
  */
 export type Outcome = 'completed' | 'dropped' | 'tech'
-export type FinishDraft = { outcome: Outcome; time: HMS; proof: string; review: string; reviewBase?: string }
+export type FinishDraft = { outcome: Outcome; time: HMS; proof: string; review: string; reviewBase?: string; rating?: number }
 
 export const emptyDraft: FinishDraft = { outcome: 'completed', time: emptyHMS, proof: '', review: '' }
 
@@ -31,6 +31,7 @@ function load(key: string): FinishDraft {
       proof: text(v.proof),
       review: text(v.review),
       ...(typeof v.reviewBase === 'string' ? { reviewBase: v.reviewBase } : {}),
+      ...(typeof v.rating === 'number' && Number.isInteger(v.rating) && v.rating >= 1 && v.rating <= 10 ? { rating: v.rating } : {}),
     }
   } catch {
     return emptyDraft
@@ -38,7 +39,7 @@ function load(key: string): FinishDraft {
 }
 
 function isEmpty(d: FinishDraft) {
-  return d.outcome === 'completed' && !d.time.h && !d.time.m && !d.time.s && !d.proof && !d.review
+  return d.outcome === 'completed' && !d.time.h && !d.time.m && !d.time.s && !d.proof && !d.review && d.rating === undefined
 }
 
 function store(key: string, d: FinishDraft) {

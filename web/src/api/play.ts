@@ -230,6 +230,7 @@ export function usePlayTime(slug: string, playerId: number) {
 export function useUpdatePlayTime(slug: string, playerId: number) {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: playKeys.playTime(slug, playerId),
     mutationFn: (req: Partial<PlayTimeRequest>) =>
       api<PlayTime>(`${base(slug)}/players/${playerId}/playtime`, { method: 'POST', json: { addMs: 0, setMs: null, ...req } }),
     onSuccess: (v) => qc.setQueryData(playKeys.playTime(slug, playerId), v),
