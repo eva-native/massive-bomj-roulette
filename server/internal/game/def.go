@@ -147,7 +147,7 @@ type Roller interface {
 }
 
 // ItemRolledListener runs when the same player rolls another item while this
-// one is waiting for its game or still active («Голосование за Путина»).
+// one is waiting for its game or still active («Подарок судьбы»).
 type ItemRolledListener interface {
 	OnItemRolled(c *Ctx, rolled *RolledItem, self *Self)
 }

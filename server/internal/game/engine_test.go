@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// duel is a test item in the spirit of «100 к 1»: the judge enters the
+// duel is a test item in the spirit of «Ставка на слово»: the judge enters the
 // opponent and the result, and points go to both players.
 type duel struct{}
 

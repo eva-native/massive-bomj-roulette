@@ -387,7 +387,7 @@ func (r *run) rollItem(t *Turn, st *Step, sp *Spin) *Item {
 		h.Roll(r.ctx(it, t), newTurnOps(r, t, st, it), r.self(it, 0))
 	}
 
-	// Tell items that listen for later rolls («Голосование за Путина»).
+	// Tell items that listen for later rolls («Подарок судьбы»).
 	for _, other := range r.s.Items {
 		if other == it || other.Player != it.Player || other.Seq > it.Seq || !r.listening(other, t) {
 			continue

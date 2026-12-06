@@ -9,7 +9,7 @@ import (
 // Items whose points depend on a result entered by the player or the judge.
 // Their points count once the judge confirms (Confirm in the catalog).
 
-// duel is «100 к 1»: the winner gets the stake, the loser loses it.
+// duel is «Ставка на слово»: the winner gets the stake, the loser loses it.
 type duel struct{}
 
 func (duel) Score(c *game.ScoreCtx, l *game.Ledger) {
@@ -41,7 +41,7 @@ func (winnerTakes) Score(c *game.ScoreCtx, l *game.Ledger) {
 	}
 }
 
-// ifTrue gives points when a yes/no field is ticked («Шут», «Познавательный ЛБР»).
+// ifTrue gives points when a yes/no field is ticked («Шут», «Бабина образовательная»).
 type ifTrue struct{ field string }
 
 func (t ifTrue) Score(c *game.ScoreCtx, l *game.Ledger) {
@@ -59,7 +59,7 @@ func (p perUnit) Score(c *game.ScoreCtx, l *game.Ledger) {
 	}
 }
 
-// eachListed takes points from every listed player («Групповая мастурбация»).
+// eachListed takes points from every listed player («Ты что ли король»).
 type eachListed struct{ field string }
 
 func (e eachListed) Score(c *game.ScoreCtx, l *game.Ledger) {
@@ -68,7 +68,7 @@ func (e eachListed) Score(c *game.ScoreCtx, l *game.Ledger) {
 	}
 }
 
-// helperShare is «Френд-ассистед»: the helper gets a share of the base when
+// helperShare is «Командный игрок»: the helper gets a share of the base when
 // the game is completed.
 type helperShare struct{}
 

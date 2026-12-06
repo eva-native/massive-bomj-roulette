@@ -42,7 +42,7 @@ function view(t: TurnView | null, extra: Partial<PlayerView> = {}): PlayerView {
 const opaaa: ItemView = {
   id: 50,
   defId: 'opaaa',
-  name: 'ОПАААА',
+  name: 'Зарплата',
   concept: 'Получи плюс 4 очка.',
   kind: 'effect',
   placement: 'pending',
@@ -305,13 +305,13 @@ describe('my turn', () => {
   it('spins the wheel, animates to the server result and shows the next step', async () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
-    const wheel = { kind: 'items', sectors: [{ label: 'ОПАААА', weight: 1, kind: 'effect', defId: 'opaaa' }, { label: 'Парашют', weight: 1, kind: 'bonus', defId: 'parachute' }] }
+    const wheel = { kind: 'items', sectors: [{ label: 'Зарплата', weight: 1, kind: 'effect', defId: 'opaaa' }, { label: 'Парашют', weight: 1, kind: 'bonus', defId: 'parachute' }] }
     let current = view(turn([step(11, 'spin_items'), step(12, 'spin_game'), step(13, 'play')], { wheel }))
-    const after = view(turn([step(11, 'spin_items', { done: true, result: 'ОПАААА' }), step(12, 'spin_game'), step(13, 'play')], { items: [opaaa] }))
+    const after = view(turn([step(11, 'spin_items', { done: true, result: 'Зарплата' }), step(12, 'spin_game'), step(13, 'play')], { items: [opaaa] }))
     backend.on('GET', /\/players\/2$/, () => current)
     backend.on('POST', /\/steps\/11\/spin$/, () => {
       current = after
-      return { wheel, result: 0, label: 'ОПАААА', view: after } satisfies SpinResult
+      return { wheel, result: 0, label: 'Зарплата', view: after } satisfies SpinResult
     })
     vi.stubGlobal('fetch', backend.fetch)
     const user = userEvent.setup()
@@ -322,23 +322,23 @@ describe('my turn', () => {
     // A live refetch in the middle of the spin does not give the result away.
     await act(() => queryClient.invalidateQueries())
     await act(() => new Promise((r) => setTimeout(r, 50))) // let the new data render
-    expect(screen.queryByText('Уже выпало: ОПАААА')).not.toBeInTheDocument()
+    expect(screen.queryByText('Уже выпало: Зарплата')).not.toBeInTheDocument()
     // jsdom has no CSS animations: end the spin by hand.
     fireEvent.animationEnd(screen.getByTestId('wheel-rotor'))
 
-    expect(await screen.findByText('Выпало: ОПАААА')).toHaveFocus()
-    expect(screen.getByText('Выпало: ОПАААА')).toHaveRole('status') // the page has another status region: the connection notice
-    expect(screen.getByText('Уже выпало: ОПАААА')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'ОПАААА' })).toBeInTheDocument() // the item on the game
+    expect(await screen.findByText('Выпало: Зарплата')).toHaveFocus()
+    expect(screen.getByText('Выпало: Зарплата')).toHaveRole('status') // the page has another status region: the connection notice
+    expect(screen.getByText('Уже выпало: Зарплата')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Зарплата' })).toBeInTheDocument() // the item on the game
   })
 
   it('puts the spin button right under the wheel and says the spin is on its way', async () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
-    const wheel = { kind: 'items', sectors: [{ label: 'ОПАААА', weight: 1, kind: 'effect', defId: 'opaaa' }, { label: 'Парашют', weight: 1, kind: 'bonus', defId: 'parachute' }] }
+    const wheel = { kind: 'items', sectors: [{ label: 'Зарплата', weight: 1, kind: 'effect', defId: 'opaaa' }, { label: 'Парашют', weight: 1, kind: 'bonus', defId: 'parachute' }] }
     const current = view(turn([step(11, 'spin_items'), step(12, 'spin_game'), step(13, 'play')], { wheel }))
     backend.on('GET', /\/players\/2$/, () => current)
-    backend.on('POST', /\/steps\/11\/spin$/, () => ({ wheel, result: 0, label: 'ОПАААА', view: current }) satisfies SpinResult)
+    backend.on('POST', /\/steps\/11\/spin$/, () => ({ wheel, result: 0, label: 'Зарплата', view: current }) satisfies SpinResult)
     let answer = () => {}
     const answered = new Promise<void>((r) => (answer = r))
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -363,17 +363,17 @@ describe('my turn', () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
     const wheel = { kind: 'items', sectors: [
-      { label: 'ОПАААА', weight: 3, kind: 'effect', defId: 'opaaa' },
+      { label: 'Зарплата', weight: 3, kind: 'effect', defId: 'opaaa' },
       { label: 'Парашют', weight: 1, kind: 'bonus', defId: 'parachute' },
     ] }
     const current = view(turn([step(11, 'spin_items')], { wheel }))
     backend.on('GET', /\/players\/2$/, () => current)
-    backend.on('POST', /\/steps\/11\/spin$/, () => ({ wheel, result: 0, label: 'ОПАААА', view: current }))
+    backend.on('POST', /\/steps\/11\/spin$/, () => ({ wheel, result: 0, label: 'Зарплата', view: current }))
     vi.stubGlobal('fetch', backend.fetch)
     const user = userEvent.setup()
     renderApp('/e/lbr/play')
 
-    expect((await screen.findByText('75%')).closest('li')).toHaveTextContent('ОПАААА')
+    expect((await screen.findByText('75%')).closest('li')).toHaveTextContent('Зарплата')
     expect(screen.getByText('25%').closest('li')).toHaveTextContent('Парашют')
     expect(screen.queryByRole('button', { name: /бан|перемешать|реролл/i })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Крутить колесо' }))
@@ -661,7 +661,7 @@ describe('my turn', () => {
       ...opaaa,
       id: 51,
       defId: 'sto_k_odnomu',
-      name: '100 к 1',
+      name: 'Ставка на слово',
       concept: 'Вызови человека на поединок.',
       needsConfirm: true,
       fields: [wonField],
@@ -678,7 +678,7 @@ describe('my turn', () => {
     const user = userEvent.setup()
     renderApp('/e/lbr/play')
 
-    const card = (await screen.findByRole('heading', { name: '100 к 1' })).closest('article')!
+    const card = (await screen.findByRole('heading', { name: 'Ставка на слово' })).closest('article')!
     await user.click(within(card).getByRole('checkbox', { name: 'Победа' }))
     await user.click(within(card).getByRole('button', { name: 'Отправить результат' }))
 
@@ -804,7 +804,7 @@ describe('item fields', () => {
   const verdict: FieldView = { name: 'verdict', label: 'Решение судьи', type: 'text', by: 'judge', optional: false, value: null }
   const lawsuit: ItemView = { ...opaaa, id: 54, defId: 'lawsuit', name: 'Геймерский Иск', kind: 'bonus', placement: 'used', fields: [whose, verdict] }
   const helper: FieldView = { name: 'helper', label: 'Помощник', type: 'player', by: 'player', optional: false, value: null }
-  const friend: ItemView = { ...opaaa, id: 55, defId: 'friend_assist', name: 'Френд-ассистед', kind: 'bonus', placement: 'pocket', fields: [helper] }
+  const friend: ItemView = { ...opaaa, id: 55, defId: 'friend_assist', name: 'Командный игрок', kind: 'bonus', placement: 'pocket', fields: [helper] }
 
   async function openBoard(viewer: Me) {
     const backend = setup(viewer)
@@ -825,7 +825,7 @@ describe('item fields', () => {
 
   it('leaves out an empty field of a bonus in the pocket', async () => {
     await openBoard(bob)
-    const pocketCard = screen.getByRole('heading', { name: 'Френд-ассистед' }).closest('article')!
+    const pocketCard = screen.getByRole('heading', { name: 'Командный игрок' }).closest('article')!
     expect(pocketCard).not.toHaveTextContent('Помощник')
   })
 
@@ -907,9 +907,9 @@ describe('steps of the turn', () => {
   it('show spins in a row as one chip with the count, the results under them', async () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
-    const wheel = { kind: 'items', sectors: [{ label: 'ОПАААА', weight: 1, kind: 'effect', defId: 'opaaa' }] }
+    const wheel = { kind: 'items', sectors: [{ label: 'Зарплата', weight: 1, kind: 'effect', defId: 'opaaa' }] }
     const steps = [
-      step(11, 'spin_items', { done: true, result: 'ОПАААА' }),
+      step(11, 'spin_items', { done: true, result: 'Зарплата' }),
       step(12, 'spin_items'),
       step(13, 'spin_items'),
       step(14, 'spin_game', { addedBy: 'Внезапный ДЭБ' }),
@@ -921,14 +921,14 @@ describe('steps of the turn', () => {
 
     const chips = within(await screen.findByRole('list', { name: 'Шаги хода' })).getAllByRole('listitem').map((li) => li.textContent)
     expect(chips).toEqual(['Эффекты и бонусы · 2 из 3', 'Колесо игр · от «Внезапный ДЭБ»', 'Прохождение'])
-    expect(screen.getByText('Уже выпало: ОПАААА')).toBeInTheDocument()
+    expect(screen.getByText('Уже выпало: Зарплата')).toBeInTheDocument()
     expect(screen.getByText('Крутка 2 из 3 · колесо эффектов и бонусов')).toBeInTheDocument()
   })
 
   it('show a started group as started while the turn waits for the judge, not as one ahead', async () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
-    const steps = [step(11, 'spin_items', { done: true, result: 'ОПАААА' }), step(12, 'spin_items'), step(13, 'spin_items'), step(14, 'play')]
+    const steps = [step(11, 'spin_items', { done: true, result: 'Зарплата' }), step(12, 'spin_items'), step(13, 'spin_items'), step(14, 'play')]
     // An item waits for the judge in the middle of the spins: no current step.
     backend.on('GET', /\/players\/2$/, () => view(turn(steps, { current: null, waiting: 'Ждём решения судьи' })))
     vi.stubGlobal('fetch', backend.fetch)
@@ -965,7 +965,7 @@ describe('items on the game', () => {
     expect(within(activeItems).getAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual([
       'Эффекты',
       'А вы помните денди?',
-      'ОПАААА',
+      'Зарплата',
       'Дроп-дебаффы',
       'Очень страшная игра',
     ])
@@ -985,7 +985,7 @@ describe('blocked items', () => {
     vi.stubGlobal('fetch', backend.fetch)
     renderApp('/e/lbr/play')
 
-    const card = (await screen.findByRole('heading', { name: 'ОПАААА' })).closest('article')!
+    const card = (await screen.findByRole('heading', { name: 'Зарплата' })).closest('article')!
     expect(within(card).getByText('заблокирован')).toBeInTheDocument()
     expect(card).toHaveClass('border-dashed')
     expect(card.className).not.toMatch(/opacity-/)
@@ -1179,7 +1179,7 @@ describe('judge decisions', () => {
     const group = header.closest('section')!
     const entries = within(group).getAllByRole('listitem')
     expect(within(entries[0]!).getByText(/прошёл/)).toBeInTheDocument()
-    expect(within(entries[1]!).getByText('ОПАААА')).toBeInTheDocument()
+    expect(within(entries[1]!).getByText('Зарплата')).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { name: / · \d заяв/ }).map((e) => e.textContent)).toEqual(['Алиса · 2 заявки', 'Боб · 1 заявка'])
   })
 
@@ -1218,10 +1218,10 @@ it('focuses the time editor and returns to its trigger on Escape', async () => {
 it('does not steal focus when a player moved elsewhere during the spin', async () => {
   const backend = setup(alice)
   await joinAs(backend, alice)
-  const wheel = { kind: 'items', sectors: [{ label: 'ОПАААА', weight: 1, kind: 'effect', defId: 'opaaa' }] }
+  const wheel = { kind: 'items', sectors: [{ label: 'Зарплата', weight: 1, kind: 'effect', defId: 'opaaa' }] }
   const current = view(turn([step(11, 'spin_items')], { wheel }))
   backend.on('GET', /\/players\/2$/, () => current)
-  backend.on('POST', /\/steps\/11\/spin$/, () => ({ wheel, result: 0, label: 'ОПАААА', view: current } satisfies SpinResult))
+  backend.on('POST', /\/steps\/11\/spin$/, () => ({ wheel, result: 0, label: 'Зарплата', view: current } satisfies SpinResult))
   vi.stubGlobal('fetch', backend.fetch)
   const user = userEvent.setup()
   renderApp('/e/lbr/play')
@@ -1230,7 +1230,7 @@ it('does not steal focus when a player moved elsewhere during the spin', async (
   const elsewhere = screen.getByRole('link', { name: 'Игры' })
   elsewhere.focus()
   fireEvent.animationEnd(screen.getByTestId('wheel-rotor'))
-  await screen.findByText('Выпало: ОПАААА')
+  await screen.findByText('Выпало: Зарплата')
   expect(elsewhere).toHaveFocus()
 })
 

@@ -276,7 +276,7 @@ export interface StepView {
   kind: string; // spin_items | spin_drop | choose_player | choose_item | spin_game | choose_game | spin_movie | play
   done: boolean;
   /**
-   * Result is a short label of what happened ("ОПАААА", a game title…).
+   * Result is a short label of what happened ("Зарплата", a game title…).
    */
   result: string;
   /**

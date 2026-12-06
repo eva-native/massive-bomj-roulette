@@ -11,7 +11,7 @@ const alice: Me = { id: 2, name: 'Алиса', avatarUrl: '', isAdmin: false }
 
 const items: ItemDef[] = [
   {
-    id: 'opaaa', name: 'ОПАААА', concept: 'Получи плюс 4 очка.', kind: 'effect', defaultWeight: 1, weight: 1, enabled: true, specialGames: [],
+    id: 'opaaa', name: 'Зарплата', concept: 'Получи плюс 4 очка.', kind: 'effect', defaultWeight: 1, weight: 1, enabled: true, specialGames: [],
     params: [{ name: 'points', label: 'Очки', default: 4, min: -100, max: 100, value: 4 }],
   },
   { id: 'parachute', name: 'Парашют', concept: 'За дроп игры не теряешь очки.', kind: 'bonus', defaultWeight: 1, weight: 1, enabled: true, specialGames: [], params: [] },
@@ -129,7 +129,7 @@ describe('events', () => {
     const user = userEvent.setup()
     renderApp('/e/lbr/settings')
 
-    const weight = await screen.findByLabelText('Вес «ОПАААА»')
+    const weight = await screen.findByLabelText('Вес «Зарплата»')
     await user.clear(weight)
     await user.type(weight, '5')
     const points = screen.getByLabelText(/^Очки/)
@@ -166,7 +166,7 @@ describe('item pictures in the settings', () => {
     vi.stubGlobal('fetch', backend.fetch)
     const user = userEvent.setup()
     renderApp('/e/lbr/settings')
-    const field = await screen.findByLabelText('Иконка «ОПАААА»')
+    const field = await screen.findByLabelText('Иконка «Зарплата»')
     return { user, field }
   }
 
