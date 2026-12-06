@@ -40,6 +40,9 @@
   --accent-primary: #F97316;
   --accent-primary-hover: #EA580C;
   --accent-primary-soft: rgba(249, 115, 22, 0.14);
+  --button-primary-text: #0E1116;
+  --button-primary-bg: #F97316;
+  --button-primary-hover: #FB923C;
   --accent-success: #10B981;
   --accent-success-soft: rgba(16, 185, 129, 0.14);
   --accent-danger: #EF4444;
@@ -63,6 +66,9 @@
   --accent-primary: #EA580C;
   --accent-primary-hover: #C2410C;
   --accent-primary-soft: rgba(234, 88, 12, 0.10);
+  --button-primary-text: #FFFFFF;
+  --button-primary-bg: #C2410C;
+  --button-primary-hover: #9A3412;
   --accent-success: #059669;
   --accent-success-soft: rgba(5, 150, 105, 0.10);
   --accent-danger: #DC2626;

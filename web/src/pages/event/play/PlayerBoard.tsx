@@ -1,9 +1,10 @@
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { useGames, useItems } from '@/api/events'
 import { useMe } from '@/api/hooks'
 import { playKeys, useQueue, useChoose, useFinish, usePlayTime, useSpin, useUpdatePlayTime } from '@/api/play'
-import { MaxReview, type EventDetail, type ItemView, type OutcomePreview, type PlayerView, type PlaythroughView, type PlayTime as SavedPlayTime, type StepView, type TurnView } from '@/api/types.gen'
+import { MaxReview, type EventDetail, type Game, type ItemView, type OutcomePreview, type PlayerView, type PlaythroughView, type PlayTime as SavedPlayTime, type StepView, type TurnView } from '@/api/types.gen'
 import { Button } from '@/components/Button'
 import { DurationInput } from '@/components/DurationInput'
 import { CatalogArt } from '@/components/CatalogArt'
@@ -20,6 +21,7 @@ import { timerKey, useLocalTimer } from '@/lib/localTimer'
 import { reviewTooLong } from '@/lib/review'
 import { showNotice } from '@/lib/notice'
 import { finishProof, ratingLabels, useReportMeta } from '@/mocks/mbrUiMocks'
+import { useGameSubmissionAccess } from '../poolAccess'
 import { ItemCard } from './ItemCard'
 import { EditPlaythrough, UndoStep } from './JudgeTools'
 import { JudgeDecision } from './JudgeDecision'
@@ -69,7 +71,7 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
     ? queue.data?.find((e) => e.kind === 'playthrough' && e.id === turn.playthrough?.id) : undefined
   const editAs = !active || rolling ? null : isJudge ? 'judge' : ownParticipant ? 'player' : null
   const canUse = active && ownParticipant && Boolean(turn) && !rolling
-  const games = useGames(event.slug).data ?? []
+  const { data: games } = useGames(event.slug)
   const items = useItems(event.slug).data ?? []
   const doSpin = (stepId: number) => {
     setSpinning(null)
@@ -105,7 +107,7 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
   const groups = turn ? stepGroups(turn) : []
   const sharedHint = canUse ? sharedPocketHint(view.pocket) : null
   const currentGame = turn?.playthrough
-  const catalogGame = games.find((game) => game.id === currentGame?.gameId)
+  const catalogGame = games?.find((game) => game.id === currentGame?.gameId)
   const playing = Boolean(currentGame && (!turn?.current || turn.current.kind === 'play'))
   const activePlay = active && turn?.current?.kind === 'play' && currentGame && !turn.waiting && view.canAct
   const result = spinning?.done && sameTurnStep(turn, spinning.result.view.turn) ? spinning.result.label : null
@@ -159,16 +161,20 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
       {!turn && <Card className="text-sm text-sub">Текущего хода нет.</Card>}
       {!playing ? <>
         {turn && <StepList turn={turn} groups={groups} />}
-        {!rolling && turn?.waiting && <TurnWaiting turn={turn} />}
+        {!rolling && turn?.waiting && <TurnWaiting>
+          {active && turn.current?.kind === 'spin_game' && !turn.wheel
+            ? <EmptyGameWheel event={event} games={games} viewerId={me?.id} ownParticipant={ownParticipant} />
+            : turn.waiting}
+        </TurnWaiting>}
         {!rolling && turn?.current?.kind.startsWith('choose_') && <ChoiceStep slug={event.slug} step={turn.current} canAct={active && view.canAct} />}
-        {(roll || turn?.wheel) && <TurnWheel slug={event.slug} settings={event.settings} view={view} active={active} games={games}
+        {(roll || turn?.wheel) && <TurnWheel slug={event.slug} settings={event.settings} view={view} active={active} games={games ?? []}
           roll={roll} pending={spin.isPending} error={spin.error} onSpin={doSpin} onStop={finishSpin} />}
         {!!onGame.length && effects}
       </> : <>
         {currentGame?.rejected && <p role="status" className="text-sm text-danger">Судья отклонил итог{currentGame.rejectReason ? `: ${currentGame.rejectReason}` : ''}.{activePlay && ' Исправьте и отправьте снова.'}</p>}
         {activePlay && turn?.current ? <PlayStep event={event} view={view} playthrough={currentGame} rating={catalogGame?.rating} stepId={turn.current.id} effects={effects} effectNames={effectNames} /> : <>
           {currentGame && <PlayingPanel playthrough={currentGame} rating={catalogGame?.rating} timer={<OtherPlayTime slug={event.slug} playerId={view.player.id} active={active} />} effects={effects} />}
-          {turn?.waiting && <TurnWaiting turn={turn} />}
+          {turn?.waiting && <TurnWaiting>{turn.waiting}</TurnWaiting>}
           {decision && <Card className="p-0"><JudgeDecision entry={decision} /></Card>}
         </>}
       </>}
@@ -333,10 +339,29 @@ function StepList({ turn, groups }: { turn: TurnView; groups: StepGroup[] }) {
   )
 }
 
-function TurnWaiting({ turn }: { turn: TurnView }) {
+function TurnWaiting({ children }: { children: ReactNode }) {
   return <p data-turn-waiting tabIndex={-1} role="status" className="surface-2 rounded-lg px-3 py-2 text-center text-sm">
-    {turn.waiting}
+    {children}
   </p>
+}
+
+function EmptyGameWheel({ event, games, viewerId, ownParticipant }: {
+  event: EventDetail; games: Game[] | undefined; viewerId: number | undefined; ownParticipant: boolean
+}) {
+  const { isJudge, judgeOnly, closed, atLimit, canWrite } = useGameSubmissionAccess(event, viewerId, games)
+  let hint: string | undefined
+  if (ownParticipant) {
+    if (isJudge && judgeOnly) hint = 'Вы можете внести игру от имени участника.'
+    else if (isJudge) hint = 'Вы можете добавить подходящую игру в пул.'
+    else if (judgeOnly) hint = 'Игры в пул вносит судья от имени участников.'
+    else if (closed) hint = 'Срок приёма игр истёк. Пополнить пул может судья.'
+    else if (atLimit) hint = 'Вы достигли лимита добавленных игр.'
+    else if (canWrite && games) hint = 'Вы можете добавить подходящую игру в пул.'
+  }
+  return <>
+    В колесе пока нет подходящих игр. {hint && `${hint} `}
+    <Link to={`/e/${encodeURIComponent(event.slug)}/games`} className="text-link underline">Открыть пул игр</Link>
+  </>
 }
 
 const nothingSaved: SavedPlayTime = { playthrough: 0, totalMs: 0, canEdit: false }

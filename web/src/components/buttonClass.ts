@@ -3,7 +3,7 @@ import { cn } from '@/lib/cn'
 export type ButtonVariant = 'primary' | 'secondary' | 'discord' | 'success' | 'danger'
 
 const variants: Record<ButtonVariant, string> = {
-  primary: 'border border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-primary-hover)]',
+  primary: 'border border-[var(--button-primary-bg)] bg-[var(--button-primary-bg)] text-[color:var(--button-primary-text)] hover:bg-[var(--button-primary-hover)]',
   secondary: 'surface-2 text-main hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]',
   success: 'border border-[var(--accent-success)] bg-[var(--accent-success)] text-white',
   danger: 'border border-[var(--accent-danger)] bg-[var(--accent-danger-soft)] text-danger',

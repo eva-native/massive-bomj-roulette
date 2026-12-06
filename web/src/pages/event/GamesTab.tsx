@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useGameMutations, useGames, useItems } from '@/api/events'
 import { useMe } from '@/api/hooks'
 import type { Game, GameInput, Member, SpecialGame } from '@/api/types.gen'
@@ -7,7 +7,7 @@ import { InlineEdit } from '@/components/InlineEdit'
 import { CatalogArt } from '@/components/CatalogArt'
 import { Badge, Card, ErrorText, Field, Input, Loading, Select } from '@/components/ui'
 import { useEventContext } from './context'
-import { poolAccess } from './poolAccess'
+import { useGameSubmissionAccess } from './poolAccess'
 
 const emptyGame: GameInput = { title: '', hltbHours: 0, rating: 0, year: new Date().getFullYear(), specialKey: '', coverUrl: '' }
 const lengths = [
@@ -29,29 +29,10 @@ export function GamesTab() {
   const shown = games.data?.filter((g) => g.title.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru')) &&
     (length === 0 || length === (g.hltbHours <= 8 ? 1 : g.hltbHours <= 20 ? 2 : 3)))
 
-  const { isJudge, judgeOnly, canWrite, canManage } = poolAccess(event, me?.id)
+  const { isJudge, judgeOnly, canWrite, canManage, deadline, closed, limit, mine, atLimit } = useGameSubmissionAccess(event, me?.id, games.data)
   const isMember = isJudge || Boolean(event.me?.isParticipant)
-  const deadline = event.settings.gameSubmissionDeadline
-  const [now, setNow] = useState(() => Date.now())
-  const closesAt = deadline ? Date.parse(deadline + 'T00:00:00+02:00') + 86400000 : 0
-  useEffect(() => {
-    if (!closesAt) return
-    let timer: number
-    const schedule = () => {
-      const remaining = closesAt - Date.now()
-      if (remaining <= 0) setNow(Date.now())
-      else timer = window.setTimeout(schedule, Math.min(remaining, 2147483647))
-    }
-    schedule()
-    return () => window.clearTimeout(timer)
-  }, [closesAt])
-  const closed = closesAt > 0 && now >= closesAt
   const canEdit = (g: Game) => canManage(g) && (isJudge || !closed)
   const specialGames: SpecialGame[] = items.data?.flatMap((it) => it.specialGames) ?? []
-  const limit = event.settings.maxGamesPerMember
-  const mine = games.data?.filter((g) => g.addedBy === me?.id && !g.specialKey).length ?? 0
-
-  const atLimit = !isJudge && limit > 0 && mine >= limit
 
   return (
     <div className="flex flex-col gap-4">

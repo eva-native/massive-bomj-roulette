@@ -1,4 +1,9 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { contrast } from './wheel'
+
+const css = readFileSync('src/index.css', 'utf8')
 
 /**
  * Keeps text readable in both themes. Every quoted class string is checked
@@ -45,6 +50,17 @@ const quoted = /'[^'\n]*'|"[^"\n]*"|`[^`]*`/g
 const sources = import.meta.glob(['/src/**/*.{ts,tsx}', '!/src/**/*.test.{ts,tsx}'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>
 
 describe('text colours', () => {
+  it.each(['dark', 'light'])('keeps primary button text above 4.5:1 in %s mode', (theme) => {
+    const themeRule = css.split(`[data-theme="${theme}"] {`)[1]?.split('}')[0] ?? ''
+    const token = (name: string) => {
+      const value = new RegExp(`--button-primary-${name}:\\s*(#[\\da-f]{6});`, 'i').exec(themeRule)?.[1]
+      if (!value) throw new Error(`Missing primary button ${name} in the ${theme} theme`)
+      return value
+    }
+    expect(contrast(token('text'), token('bg'))).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(token('text'), token('hover'))).toBeGreaterThanOrEqual(4.5)
+  })
+
   it('read in both themes everywhere in the app', () => {
     const found: string[] = []
     for (const [file, text] of Object.entries(sources)) {

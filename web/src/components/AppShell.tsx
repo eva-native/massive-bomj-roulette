@@ -28,15 +28,15 @@ export function AppShell() {
     <div className={cn(slug && 'event-shell')}>
       <header className="app-bar">
         <div className={cn('mx-auto flex h-14 items-center justify-between gap-2 px-3 sm:px-4 md:h-16 md:gap-4', slug ? 'max-w-7xl' : 'max-w-4xl')}>
-          <Link to={event ? `/e/${event.slug}${event.me?.isParticipant ? '/play' : ''}` : '/'} className="touch-target flex min-w-0 shrink-0 items-center gap-2">
+          <Link to={event ? `/e/${event.slug}${event.me?.isParticipant ? '/play' : ''}` : '/'} className="touch-target flex min-w-0 items-center gap-2 md:shrink-0">
             <span className="brand text-xs md:size-9 md:text-sm">MBR</span>
-            {event && <span className="app-bar-title max-w-29 truncate text-xs leading-tight sm:max-w-44 sm:text-sm">
+            {event && <span className="app-bar-title min-w-0 max-w-29 truncate text-xs leading-tight sm:max-w-44 sm:text-sm">
               <strong className="block truncate">{event.title}</strong>
               <span className="hidden font-mono text-[11px] text-dim sm:block">{event.slug}</span>
             </span>}
           </Link>
-          <div ref={setNavSlot} className="min-w-0 flex-1 self-stretch max-md:order-last max-md:flex max-md:flex-none max-md:items-center" />
-          <div className="flex items-center gap-2 max-md:ml-auto md:gap-3">
+          <div ref={setNavSlot} className={cn('flex min-w-0 items-center gap-2 self-stretch max-md:order-last md:flex-1', slug && 'max-md:min-w-11')} />
+          <div className="flex min-w-0 items-center gap-2 max-md:ml-auto md:gap-3">
             <ThemeToggle />
             {me ? (
               <div className={cn('flex min-w-0 items-center gap-3', event && 'hidden border-l border-base pl-3 md:flex')}>

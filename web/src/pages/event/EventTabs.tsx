@@ -9,13 +9,15 @@ const paths: Record<string, string> = {
   games: 'M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm1 6h5m-2.5-2.5v5M16 11h1',
   menu: 'M4 6h16M4 12h16M4 18h16',
 }
-function MobileIcon({ tab }: { tab: string }) {
+function MobileIcon({ tab, alwaysVisible = false }: { tab: string; alwaysVisible?: boolean }) {
   if (!paths[tab]) return null
-  return <svg aria-hidden className="size-5 md:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={paths[tab]} /></svg>
+  return <svg aria-hidden className={alwaysVisible ? 'size-5' : 'size-5 md:hidden'} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={paths[tab]} /></svg>
 }
 
 /** Scroll only the tab row; bringing the active tab into view must not move the page. */
-export function EventTabs({ base, tabs, active, profile, chip }: { base: string; tabs: Tab[]; active: string; profile?: ReactNode; chip?: ReactNode }) {
+export function EventTabs({ base, tabs, active, profile, chip, accountAction }: {
+  base: string; tabs: Tab[]; active: string; profile?: ReactNode; chip?: ReactNode; accountAction?: ReactNode
+}) {
   const ref = useRef<HTMLElement>(null)
   const drawer = useRef<HTMLDialogElement>(null)
   const [open, setOpen] = useState(false)
@@ -46,15 +48,15 @@ export function EventTabs({ base, tabs, active, profile, chip }: { base: string;
     el.addEventListener('wheel', scrollTabs, { passive: false })
     window.addEventListener('resize', reveal)
     const desktop = window.matchMedia?.('(min-width: 768px)')
-    const closeOnDesktop = () => {
-      if (desktop?.matches && drawer.current?.open) drawer.current.close()
+    const closeOnBreakpoint = () => {
+      if (drawer.current?.open) drawer.current.close()
     }
-    desktop?.addEventListener('change', closeOnDesktop)
+    desktop?.addEventListener('change', closeOnBreakpoint)
     const ro = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(reveal)
     ro?.observe(el)
     return () => {
       window.removeEventListener('resize', reveal)
-      desktop?.removeEventListener('change', closeOnDesktop)
+      desktop?.removeEventListener('change', closeOnBreakpoint)
       el.removeEventListener('wheel', scrollTabs)
       ro?.disconnect()
     }
@@ -62,11 +64,12 @@ export function EventTabs({ base, tabs, active, profile, chip }: { base: string;
 
   return (
     <>
-    {chip && <button type="button" className="theme-toggle mr-2 flex min-w-0 items-center gap-1 md:hidden" onClick={openMenu}>{chip}</button>}
-    <button type="button" className="theme-toggle grid size-11 shrink-0 place-items-center md:hidden" aria-label="Открыть меню" onClick={openMenu}>
-      <MobileIcon tab="menu" />
+    {chip && <button type="button" className="theme-toggle flex min-w-0 items-center gap-1 md:hidden" onClick={openMenu}>{chip}</button>}
+    <button type="button" className="theme-toggle grid size-11 shrink-0 place-items-center md:order-last md:size-9 md:p-0"
+      aria-label="Открыть меню" aria-haspopup="dialog" aria-expanded={open} onClick={openMenu}>
+      <MobileIcon tab="menu" alwaysVisible />
     </button>
-    <div className="event-tabs relative h-full min-w-0 max-md:h-auto">
+    <div className="event-tabs relative h-full min-w-0 max-md:h-auto md:flex-1">
       <nav ref={ref} aria-label="Разделы ивента" className="no-scrollbar flex h-full gap-1 overflow-x-auto overflow-y-hidden xl:justify-center-safe">
         {tabs.map((t) => t.unavailable ? (
           <button key={t.to} type="button" data-tab={t.to} disabled={!t.action} onClick={t.action}
@@ -97,6 +100,7 @@ export function EventTabs({ base, tabs, active, profile, chip }: { base: string;
             ) : <Link key={tab.to} className="drawer-link flex min-h-11 items-center justify-between" aria-current={active === tab.to ? 'page' : undefined}
               to={`${base}${tab.to ? `/${tab.to}` : ''}`} onClick={() => drawer.current?.close()}>{tab.label}{!!tab.count && <span className="accent-tag rounded px-1.5 font-mono">{tab.count}</span>}</Link>)}
             <Link to="/" className="drawer-link flex min-h-11 items-center" onClick={() => drawer.current?.close()}>К списку ивентов</Link>
+            {open && accountAction}
           </div>
         </div>
       </dialog>

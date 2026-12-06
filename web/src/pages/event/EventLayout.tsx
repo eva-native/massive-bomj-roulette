@@ -4,7 +4,7 @@ import { useOutletContext } from 'react-router'
 import { Link, Outlet, useLocation, useMatch, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError } from '@/api/client'
 import { useEvent, useJoinEvent } from '@/api/events'
-import { useMe } from '@/api/hooks'
+import { useLogout, useMe } from '@/api/hooks'
 import { useEventStream, usePlayer, useQueue } from '@/api/play'
 import { Button } from '@/components/Button'
 import { buttonClass } from '@/components/buttonClass'
@@ -29,6 +29,7 @@ export function EventLayout() {
   const event = useEvent(slug)
   const join = useJoinEvent(slug)
   const navigate = useNavigate()
+  const logout = useLogout()
   const { data: me } = useMe()
   const [params] = useSearchParams()
   const invite = params.get('invite') ?? ''
@@ -135,7 +136,7 @@ export function EventLayout() {
         )}
       </div>
 
-      {navSlot && createPortal(<EventTabs base={base} tabs={tabs} active={active} chip={me && <><span className="max-w-19 truncate font-semibold">{nickname || me.name}</span>{own.data && <span className="font-mono accent-primary">· {own.data.points}</span>}</>} profile={
+      {navSlot && createPortal(<EventTabs base={base} tabs={tabs} active={active} chip={me && <><span className="min-w-0 max-w-19 truncate font-semibold">{nickname || me.name}</span>{own.data && <span className="shrink-0 font-mono whitespace-nowrap accent-primary">· {own.data.points}</span>}</>} profile={
         <div className="flex min-w-0 items-center gap-3">
           <ProfileInitials name={nickname || me?.name || 'Зритель'} />
           <div className="min-w-0">
@@ -144,7 +145,11 @@ export function EventLayout() {
             <ProfileRoles judge={isJudge} participant={ev.me?.isParticipant} />
           </div>
         </div>
-       } />, navSlot)}
+      } accountAction={me && <>
+        <button type="button" className="drawer-link min-h-11 text-left disabled:opacity-60" disabled={logout.isPending}
+          onClick={() => logout.mutate(undefined, { onSuccess: () => navigate('/', { replace: true }) })}>Выйти из аккаунта</button>
+        <ErrorText error={logout.error} />
+      </>} />, navSlot)}
 
       <Outlet context={{ event: ev } satisfies EventContext} />
       <footer aria-label="Информация об ивенте" className="border-t border-stone-200 pt-4 text-sm dark:border-stone-800">

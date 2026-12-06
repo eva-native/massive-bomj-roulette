@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { eventKeys } from '@/api/events'
 import { playKeys } from '@/api/play'
-import type { FieldView, ItemView, Me, PlayTime, PlayTimeRequest, PlayerView, QueueEntry, SpinResult, StepView, TurnView } from '@/api/types.gen'
+import type { EventDetail, EventSettings, FieldView, ItemView, Me, PlayTime, PlayTimeRequest, PlayerView, QueueEntry, SpinResult, StepView, TurnView } from '@/api/types.gen'
 import { fakeBackend } from '@/test/fakeBackend'
 import { renderApp } from '@/test/renderApp'
 
@@ -92,6 +92,7 @@ describe('editing own reviews', () => {
     vi.stubGlobal('fetch', backend.fetch)
     const user = userEvent.setup()
     renderApp('/e/lbr/play')
+    expect(within(await screen.findByText('Итог ждёт подтверждения судьи')).queryByRole('link')).not.toBeInTheDocument()
     await screen.findByText('Итог ждёт подтверждения судьи')
     await user.click(screen.getByRole('button', { name: 'Редактировать обзор' }))
     const field = screen.getByRole('textbox', { name: 'Обзор' })
@@ -261,6 +262,26 @@ describe('editing own reviews', () => {
     await screen.findByText('Ивент завершён — итоги заморожены.')
     expect(screen.queryByRole('button', { name: 'Редактировать обзор' })).not.toBeInTheDocument()
   })
+})
+
+it.each<{ settings: Partial<EventSettings>; hint: string }>([
+  { settings: {}, hint: 'Вы можете добавить подходящую игру в пул.' },
+  { settings: { judgeGameSubmissions: true }, hint: 'Игры в пул вносит судья от имени участников.' },
+  { settings: { gameSubmissionDeadline: '2020-01-01' }, hint: 'Срок приёма игр истёк.' },
+  { settings: { maxGamesPerMember: 1 }, hint: 'Вы достигли лимита добавленных игр.' },
+])('links an empty game wheel to the pool and explains submission access: $hint', async ({ settings, hint }) => {
+  const backend = setup(alice)
+  await joinAs(backend, alice)
+  const event: EventDetail = await (await backend.fetch('/api/events/lbr')).json()
+  await backend.fetch('/api/events/lbr/games', { method: 'POST', body: JSON.stringify({ title: 'Portal', hltbHours: 3, rating: 90, year: 2007, specialKey: '', coverUrl: '' }) })
+  await backend.fetch('/api/events/lbr', { method: 'PATCH', body: JSON.stringify({ settings: { ...event.settings, ...settings } }) })
+  backend.on('GET', /\/players\/2$/, () => view(turn([step(11, 'spin_game')], { waiting: 'Колесо игр пустое: добавьте игры в пул' })))
+  vi.stubGlobal('fetch', backend.fetch)
+  renderApp('/e/lbr/play')
+
+  const link = await screen.findByRole('link', { name: 'Открыть пул игр' })
+  expect(link).toHaveAttribute('href', '/e/lbr/games')
+  await vi.waitFor(() => expect(link.closest('[role="status"]')).toHaveTextContent(hint))
 })
 
 describe('my turn', () => {

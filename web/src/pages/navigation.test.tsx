@@ -42,6 +42,36 @@ it('opens the participant’s turn from the event list and after joining', async
   expect(await screen.findByRole('link', { name: /ЛБР Участников/ })).toHaveAttribute('href', '/e/lbr/play')
 })
 
+it('opens the event list and logs out as separate actions from the event menu', async () => {
+  const backend = await setup(false)
+  backend.setMe(judge)
+  backend.on('GET', /\/queue$/, () => [])
+  const user = userEvent.setup()
+  const { router } = renderApp('/e/lbr/games')
+  const openMenu = async () => {
+    await user.click(await screen.findByRole('button', { name: 'Открыть меню' }))
+    return within(screen.getByRole('dialog', { name: 'Меню ивента' }))
+  }
+
+  const firstMenu = await openMenu()
+  await user.click(firstMenu.getByRole('link', { name: 'К списку ивентов' }))
+  expect(router.state.location.pathname).toBe('/')
+  expect(await screen.findByRole('button', { name: 'Выйти из аккаунта' })).toBeVisible()
+  expect(backend.requests.some(({ url }) => url === '/auth/logout')).toBe(false)
+
+  await act(() => router.navigate('/e/lbr/games'))
+  expect(await screen.findByRole('link', { name: 'Судья' })).toBeVisible()
+  const secondMenu = await openMenu()
+  await user.click(secondMenu.getByRole('button', { name: 'Выйти из аккаунта' }))
+  expect(await screen.findByRole('link', { name: 'Войти' })).toBeVisible()
+  await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+  expect(backend.requests.filter(({ method, url }) => method === 'POST' && url === '/auth/logout')).toHaveLength(1)
+
+  await act(() => router.navigate('/e/lbr/games'))
+  expect(await screen.findByRole('link', { name: 'Таблица' })).toBeVisible()
+  expect(tabs().queryByRole('link', { name: 'Судья' })).not.toBeInTheDocument()
+})
+
 it('keeps shared event links on the table, and marks the appropriate tab on player boards', async () => {
   await setup()
   const { router } = renderApp('/e/lbr')
