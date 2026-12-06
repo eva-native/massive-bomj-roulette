@@ -84,7 +84,7 @@ describe('sector marks', () => {
   it('shows item icons on a small wheel of 37 items, with the list under it', () => {
     drawnAt(320)
     render(<Wheel sectors={effects} target={null} />)
-    expect(rotorText()).toContain('🎉') // ОПАААА's emoji
+    expect(rotorText()).toContain('🎉') // Зарплата's emoji
     expect(rotorText()).not.toContain('Эффект номер 0')
     expect(screen.getByText('Что на колесе (37)')).toBeInTheDocument()
   })

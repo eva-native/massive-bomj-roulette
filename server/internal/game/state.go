@@ -241,7 +241,7 @@ type Item struct {
 	Submitted bool
 	// Forced marks a bonus activated at once instead of going to the pocket.
 	Forced bool
-	// Finished ends a listening item («Голосование за Путина»). FinishedBy is
+	// Finished ends a listening item («Подарок судьбы»). FinishedBy is
 	// the item that caused it, so a reroll of that item can undo it.
 	Finished   bool
 	FinishedBy int64

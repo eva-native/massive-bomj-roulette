@@ -179,7 +179,7 @@ func TestFullTurn(t *testing.T) {
 	}
 
 	res := f.spin(f.alice, "opaaa")
-	if res.Label != "ОПАААА" || res.Wheel.Sectors[res.Result].Label != "ОПАААА" {
+	if res.Label != "Зарплата" || res.Wheel.Sectors[res.Result].Label != "Зарплата" {
 		t.Fatalf("spin result = %+v", res)
 	}
 	f.spin(f.alice, "reflex")
@@ -192,7 +192,7 @@ func TestFullTurn(t *testing.T) {
 		t.Fatalf("items on the game = %d, want 3", len(res.View.Turn.Items))
 	}
 	// The player sees what each outcome would bring: half the base off plus
-	// «ОПАААА» for a drop; base, record and «ОПАААА» at HLTB hours.
+	// «Зарплата» for a drop; base, record and «Зарплата» at HLTB hours.
 	if p := res.View.Turn.Playthrough.Preview; p == nil || *p != (api.OutcomePreview{Dropped: -19 + 4, CompletedAtHLTB: 39 + game.DefaultRecordPoints + 4}) {
 		t.Fatalf("preview = %+v", p)
 	}
@@ -423,7 +423,7 @@ func TestSpinSnapshotAndDiscord(t *testing.T) {
 	}
 
 	f.spin(f.alice, "opaaa")
-	if len(sender.sent) != 1 || sender.sent[0] != "https://discord.com/api/webhooks/1/x Алиса крутит колесо эффектов и бонусов: ОПАААА" {
+	if len(sender.sent) != 1 || sender.sent[0] != "https://discord.com/api/webhooks/1/x Алиса крутит колесо эффектов и бонусов: Зарплата" {
 		t.Fatalf("sent = %v", sender.sent)
 	}
 
@@ -432,7 +432,7 @@ func TestSpinSnapshotAndDiscord(t *testing.T) {
 		t.Fatal(err)
 	}
 	sp := acts[0].Spin
-	if sp == nil || sp.Player != "Алиса" || sp.Label != "ОПАААА" || sp.Wheel.Sectors[sp.Result].Label != "ОПАААА" {
+	if sp == nil || sp.Player != "Алиса" || sp.Label != "Зарплата" || sp.Wheel.Sectors[sp.Result].Label != "Зарплата" {
 		t.Fatalf("spin snapshot = %+v", sp)
 	}
 }
@@ -687,7 +687,7 @@ func TestPlayTimeAndReview(t *testing.T) {
 
 func TestJudgeQueueWaitsForThePlayersPart(t *testing.T) {
 	f := newFixture(t)
-	// Add «100 к 1» to the wheel: the player enters the opponent and the result.
+	// Add «Ставка на слово» to the wheel: the player enters the opponent and the result.
 	ev, err := f.events.Get(f.ctx, "lbr", f.admin)
 	if err != nil {
 		t.Fatal(err)
@@ -698,7 +698,7 @@ func TestJudgeQueueWaitsForThePlayersPart(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.addGame(f.alice, "G1", 10, 80, 2015)
-	f.spin(f.alice, "100 к 1")
+	f.spin(f.alice, "Ставка на слово")
 	f.spin(f.alice, "reflex")
 	f.spin(f.alice, "reflex")
 	f.spin(f.alice, "G1")
@@ -717,14 +717,14 @@ func TestJudgeQueueWaitsForThePlayersPart(t *testing.T) {
 		return n
 	}
 	if n := items(); n != 0 {
-		t.Fatalf("an empty «100 к 1» waits for the judge: %d items", n)
+		t.Fatalf("an empty «Ставка на слово» waits for the judge: %d items", n)
 	}
 	duel := f.view(f.alice).Turn.Items[0]
 	if err := f.play.Input(f.ctx, "lbr", f.alice, duel.ID, map[string]any{"opponent": float64(f.bob.ID), "won": true}); err != nil {
 		t.Fatal(err)
 	}
 	if n := items(); n != 1 {
-		t.Fatalf("a filled «100 к 1» is not in the queue: %d items", n)
+		t.Fatalf("a filled «Ставка на слово» is not in the queue: %d items", n)
 	}
 }
 

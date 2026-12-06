@@ -60,7 +60,7 @@ func (noStepBack) Score(c *game.ScoreCtx, l *game.Ledger) {
 	}
 }
 
-// putinVote is «Голосование за Путина»: the next bonus the player rolls is
+// putinVote is «Подарок судьбы»: the next bonus the player rolls is
 // activated at once instead of going to the pocket.
 type putinVote struct{}
 
