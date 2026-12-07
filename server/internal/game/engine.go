@@ -609,16 +609,77 @@ func (e *Engine) GameChoiceOptions(s *State, t *Turn, st *Step) []int64 {
 			return options
 		}
 	}
-	spin := *st
-	spin.Kind, spin.Options = StepSpinGame, nil
-	_, sectors, err := e.on(s).wheelFor(t, &spin)
+	r := e.on(s)
+	sectors, err := r.gameWheel(t)
 	if err != nil {
 		return options
+	}
+	if n := len(st.GameFilters); n > 0 {
+		allowed := st.GameFilters[n-1].Games
+		for _, sector := range sectors {
+			if slices.Contains(allowed, sector.ID) {
+				options = append(options, sector.ID)
+			}
+		}
+		if len(options) > 0 {
+			return options
+		}
+		return r.recoverAlphabetChoice(t, st, sectors)
 	}
 	for _, sector := range sectors {
 		options = append(options, sector.ID)
 	}
 	return options
+}
+
+// recoverAlphabetChoice reads the letter and excluded games from the saved
+// spins that Alphabet voided. Legacy filters only stored the alternative IDs.
+func (r *run) recoverAlphabetChoice(t *Turn, st *Step, sectors []Sector) []int64 {
+	excluded := make(map[int64]bool, len(st.GameFilters))
+	spinIndex := len(r.s.Spins) - 1
+	var initial rune
+	for i := len(st.GameFilters) - 1; i >= 0; i-- {
+		var source *Spin
+		for spinIndex >= 0 {
+			spin := r.s.Spins[spinIndex]
+			spinIndex--
+			if spin.Voided && spin.TurnID == t.ID && spin.StepID == st.ID && spin.Wheel == WheelGames &&
+				matchesAlphabetFilter(spin, st.GameFilters[i].Games) {
+				source = spin
+				break
+			}
+		}
+		if source == nil {
+			return nil
+		}
+		excluded[source.Picked().ID] = true
+		if i == len(st.GameFilters)-1 {
+			initial = gameTitleInitial(source.Picked().Label)
+		}
+	}
+	var options []int64
+	for _, sector := range sectors {
+		if !excluded[sector.ID] && gameTitleInitial(sector.Label) == initial {
+			options = append(options, sector.ID)
+		}
+	}
+	return options
+}
+
+func matchesAlphabetFilter(spin *Spin, allowed []int64) bool {
+	picked := spin.Picked()
+	if len(allowed) == 0 || slices.Contains(allowed, picked.ID) {
+		return false
+	}
+	initial := gameTitleInitial(picked.Label)
+	for _, id := range allowed {
+		if !slices.ContainsFunc(spin.Sectors, func(sector Sector) bool {
+			return sector.ID == id && gameTitleInitial(sector.Label) == initial
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // Choose completes a choose_player or choose_game step.

@@ -395,6 +395,64 @@ func TestLuckyChoiceRecoversDeletedLegacyOptions(t *testing.T) {
 	}
 }
 
+func TestLuckyChoiceRecoversDeletedAlphabetOption(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.events.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &api.EventSettings{StartSpins: 3}}); err != nil {
+		t.Fatal(err)
+	}
+	f.addGame(f.alice, "Apple", 5, 90, 2024)
+	ant := f.addGame(f.alice, "Ant", 5, 90, 2024)
+	boat := f.addGame(f.alice, "Boat", 5, 90, 2024)
+	f.addGame(f.bob, "Apricot", 5, 90, 2024)
+	f.spin(f.alice, "alphabet")
+	f.spin(f.alice, "lucky_wheel")
+	f.spin(f.alice, "reflex")
+	v := f.spin(f.alice, "Apple").View
+	for _, defID := range []string{"alphabet", "lucky_wheel"} {
+		var id int64
+		for _, item := range v.Pocket {
+			if item.DefID == defID {
+				id = item.ID
+				break
+			}
+		}
+		var err error
+		v, err = f.play.Use(f.ctx, "lbr", f.alice, id)
+		if err != nil {
+			t.Fatalf("use %s: %v", defID, err)
+		}
+	}
+	step := v.Turn.Current
+	if step.Kind != "choose_game" || len(step.Options) != 1 || step.Options[0].ID != ant.ID {
+		t.Fatalf("filtered choice = %+v", step)
+	}
+	eventID, err := f.play.EventID(f.ctx, "lbr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Bypass the current deletion guard to reproduce a state saved by the old API.
+	if _, err := f.st.DeleteGame(f.ctx, db.DeleteGameParams{ID: ant.ID, EventID: eventID}); err != nil {
+		t.Fatal(err)
+	}
+	v = f.view(f.alice)
+	if v.Turn.Waiting == "" || len(v.Turn.Current.Options) != 0 {
+		t.Fatalf("expected to wait for eligible games: %+v", v.Turn)
+	}
+	arrow := f.addGame(f.alice, "arrow", 5, 90, 2024)
+	v = f.view(f.alice)
+	if v.Turn.Waiting != "" || v.Turn.Current.ID != step.ID ||
+		len(v.Turn.Current.Options) != 1 || v.Turn.Current.Options[0].ID != arrow.ID {
+		t.Fatalf("choice after adding a game on the same letter = %+v", v.Turn)
+	}
+	if _, err := f.play.Choose(f.ctx, "lbr", f.alice, step.ID, boat.ID); err == nil {
+		t.Fatal("choosing a game on a different letter succeeded")
+	}
+	v, err = f.play.Choose(f.ctx, "lbr", f.alice, step.ID, arrow.ID)
+	if err != nil || v.Turn.Playthrough.GameID != arrow.ID {
+		t.Fatalf("recovered choice = %+v, %v", v.Turn, err)
+	}
+}
+
 func TestExportReadsGrantAndCatalogInOneSnapshot(t *testing.T) {
 	f := newFixture(t)
 	if _, err := f.events.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &api.EventSettings{StartSpins: 1}}); err != nil {
