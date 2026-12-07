@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useMovieMutations, useMovies } from '@/api/events'
 import { useMe } from '@/api/hooks'
+import type { Movie } from '@/api/types.gen'
 import { InlineEdit } from '@/components/InlineEdit'
 import { CatalogArt } from '@/components/CatalogArt'
 import { Button } from '@/components/Button'
@@ -17,7 +18,7 @@ export function MoviesTab() {
   const [title, setTitle] = useState('')
   const [year, setYear] = useState('')
   const [rating, setRating] = useState('')
-  const [editing, setEditing] = useState<{ id: number; title: string; year: string; rating: string } | null>(null)
+  const [editing, setEditing] = useState<{ original: Movie; title: string; year: string; rating: string } | null>(null)
   const { isJudge, judgeOnly, canWrite, canManage } = poolAccess(event, me?.id)
 
   const submit = async (e: FormEvent) => {
@@ -60,16 +61,18 @@ export function MoviesTab() {
       <ul className="catalog-grid">
         {movies.data?.slice().sort((a, b) => b.id - a.id).map((m) => (
           <li key={m.id}>
-            <InlineEdit active={editing?.id === m.id && canManage(m)} onCancel={() => { if (!update.isPending) setEditing(null) }} className="surface h-full overflow-hidden rounded-lg">
-              {editing?.id === m.id && canManage(m) ? (
+            <InlineEdit active={editing?.original.id === m.id && canManage(m)} onCancel={() => { if (!update.isPending) setEditing(null) }} className="surface h-full overflow-hidden rounded-lg">
+              {editing?.original.id === m.id && canManage(m) ? (
                 <form
                   className="flex w-full flex-wrap gap-2 p-3"
                   onSubmit={(e) => {
                     e.preventDefault()
+                    const year = editing.year === '' ? null : Number(editing.year)
+                    const rating = editing.rating === '' ? null : Number(editing.rating)
                     update.mutate({ id: m.id, input: {
                       title: editing.title.trim(),
-                      year: editing.year === '' ? null : Number(editing.year),
-                      rating: editing.rating === '' ? null : Number(editing.rating),
+                      year: year === (editing.original.year ?? null) ? undefined : year,
+                      rating: rating === (editing.original.rating ?? null) ? undefined : rating,
                     } }, { onSuccess: () => setEditing(null) })
                   }}
                 >
@@ -94,7 +97,7 @@ export function MoviesTab() {
                   </div>
               {canManage(m) && (
                     <div className="flex gap-3 border-t border-base px-3.5">
-                      <button data-edit-trigger type="button" className="min-h-6 py-1 text-sm text-link hover:underline" onClick={() => setEditing({ id: m.id, title: m.title, year: m.year?.toString() ?? '', rating: m.rating?.toString() ?? '' })}>
+                      <button data-edit-trigger type="button" className="min-h-6 py-1 text-sm text-link hover:underline" onClick={() => setEditing({ original: m, title: m.title, year: m.year?.toString() ?? '', rating: m.rating?.toString() ?? '' })}>
                         Изменить
                       </button>
                       <button

@@ -117,6 +117,9 @@ func (s *Service) turnView(ss *session, t *game.Turn, entries []game.Entry) api.
 		if st == cur {
 			c := sv
 			tv.Current = &c
+			if st.Kind == game.StepChooseGame && len(c.Options) == 0 {
+				tv.Waiting = "Нет доступных игр для выбора: пополните пул или попросите судью проверить ход"
+			}
 		}
 	}
 
@@ -242,7 +245,11 @@ func (s *Service) stepView(ss *session, t *game.Turn, st *game.Step) api.StepVie
 			sv.Options = append(sv.Options, api.Option{ID: int64(i + 1), Label: s.def(id).Name})
 		}
 	case game.StepChooseGame:
-		for _, id := range st.Options {
+		options := st.Options
+		if !st.Done {
+			options = s.eng.GameChoiceOptions(ss.st, t, st)
+		}
+		for _, id := range options {
 			sv.Options = append(sv.Options, api.Option{ID: id, Label: s.gameTitle(ss, id)})
 		}
 	case game.StepChoosePlayer:

@@ -11,6 +11,7 @@ import (
 	"github.com/eva-native/massive-bomj-roulette/server/internal/api"
 	"github.com/eva-native/massive-bomj-roulette/server/internal/auth"
 	"github.com/eva-native/massive-bomj-roulette/server/internal/events"
+	"github.com/eva-native/massive-bomj-roulette/server/internal/store/db"
 )
 
 func TestReportPreviewAdjustmentAndArchive(t *testing.T) {
@@ -102,6 +103,56 @@ func TestReportPreviewAdjustmentAndArchive(t *testing.T) {
 	export, err := f.play.Export(f.ctx, "lbr", f.admin)
 	if err != nil || !strings.Contains(string(export), historicalProof) || !strings.Contains(string(export), `"overridePoints": 0`) {
 		t.Fatalf("archive missed proof or adjustment: %s (%v)", export, err)
+	}
+}
+
+func TestConcurrentJudgesCanOnlyDecideReportOnce(t *testing.T) {
+	f := newFixture(t)
+	isJudge := true
+	if _, err := f.events.UpdateMember(f.ctx, f.admin, "lbr", f.bob.ID, api.UpdateMemberRequest{IsJudge: &isJudge}); err != nil {
+		t.Fatal(err)
+	}
+	f.addGame(f.alice, "Portal", 10, 90, 2024)
+	for range 3 {
+		f.spin(f.alice, "opaaa")
+	}
+	turn := f.spin(f.alice, "Portal").View.Turn
+	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, turn.Current.ID, api.FinishRequest{
+		Outcome: "completed", Hours: 8, Review: "Обзор",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := f.play.Queue(f.ctx, "lbr", f.admin)
+	if err != nil || len(queue) != 1 || queue[0].Revision == nil {
+		t.Fatalf("queue = %+v, %v", queue, err)
+	}
+	zero := 0
+	accept := api.ConfirmPlaythroughRequest{Accept: true, Revision: queue[0].Revision, PointsOverride: &zero, Reason: "Поправка"}
+	reject := api.ConfirmPlaythroughRequest{Accept: false, Revision: queue[0].Revision, Reason: "На доработку"}
+	var acceptErr, rejectErr error
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		<-start
+		acceptErr = f.play.ConfirmPlaythrough(f.ctx, "lbr", f.admin, queue[0].ID, accept)
+	})
+	wg.Go(func() {
+		<-start
+		rejectErr = f.play.ConfirmPlaythrough(f.ctx, "lbr", f.bob, queue[0].ID, reject)
+	})
+	close(start)
+	wg.Wait()
+	wantKind := "confirm"
+	if rejectErr == nil {
+		wantKind = "reject"
+	}
+	if !(acceptErr == nil && errors.Is(rejectErr, events.ErrConflict) ||
+		rejectErr == nil && errors.Is(acceptErr, events.ErrConflict)) {
+		t.Fatalf("accept = %v, reject = %v", acceptErr, rejectErr)
+	}
+	rows, err := f.play.Activity(f.ctx, "lbr", 2)
+	if err != nil || len(rows) != 2 || rows[0].Kind != wantKind || rows[1].Kind != "finish" {
+		t.Fatalf("activity after two decisions = %+v, %v", rows, err)
 	}
 }
 
@@ -219,5 +270,175 @@ func TestActivityCalendarAndCursor(t *testing.T) {
 	stats, err = f.play.ActivityStats(f.ctx, "lbr", "2026-12-06")
 	if err != nil || stats.Count != 1 || stats.TimeZone != "UTC" {
 		t.Fatalf("UTC stats after legacy settings update = %+v, %v", stats, err)
+	}
+}
+
+func TestActivityCalendarAtMidnightTransitions(t *testing.T) {
+	f := newFixture(t)
+	id, err := f.play.EventID(f.ctx, "lbr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		zone, date string
+		instants   []string
+		count      int64
+	}{
+		{"America/Sao_Paulo", "2018-11-04", []string{
+			"2018-11-04T02:59:59Z", "2018-11-04T03:00:00Z", "2018-11-05T01:59:59Z", "2018-11-05T02:00:00Z",
+		}, 2},
+		{"Pacific/Apia", "2011-12-30", []string{"2011-12-30T09:59:59Z", "2011-12-30T10:00:00Z"}, 0},
+		{"America/St_Johns", "2006-10-29", []string{"2006-10-29T02:30:59Z", "2006-10-29T02:31:00Z", "2006-10-29T03:30:00Z"}, 2},
+		{"CET", "2026-07-01", []string{"2026-06-30T22:00:00Z", "2026-07-01T22:00:00Z"}, 1},
+		{"Europe/Moscow", "2026-11-16", []string{"2026-11-15T20:59:59Z", "2026-11-15T21:00:00Z", "2026-11-16T21:00:00Z"}, 1},
+	} {
+		t.Run(tc.zone, func(t *testing.T) {
+			settings := api.EventSettings{StartSpins: 1, JournalTimeZone: tc.zone}
+			if _, err := f.events.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &settings}); err != nil {
+				t.Fatal(err)
+			}
+			for _, value := range tc.instants {
+				at, err := time.Parse(time.RFC3339, value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.st.Pool.Exec(f.ctx, "INSERT INTO activity (event_id, kind, message, created_at) VALUES ($1, 'test', 'record', $2)", id, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stats, err := f.play.ActivityStats(f.ctx, "lbr", tc.date)
+			if err != nil || stats.Count != tc.count || stats.Date != tc.date || stats.TimeZone != tc.zone {
+				t.Fatalf("stats = %+v, %v; want %d", stats, err, tc.count)
+			}
+		})
+	}
+}
+
+func luckyChoice(t *testing.T, f *fixture) (api.Game, api.Game, int64) {
+	t.Helper()
+	if _, err := f.events.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &api.EventSettings{StartSpins: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	a := f.addGame(f.alice, "Первый вариант", 5, 90, 2024)
+	b := f.addGame(f.alice, "Второй вариант", 5, 90, 2024)
+	spin := f.spin(f.alice, "lucky_wheel")
+	v, err := f.play.Use(f.ctx, "lbr", f.alice, spin.View.Pocket[0].ID)
+	if err != nil || v.Turn.Current.Kind != "choose_game" || len(v.Turn.Current.Options) != 2 {
+		t.Fatalf("choice = %+v, %v", v.Turn, err)
+	}
+	return a, b, v.Turn.Current.ID
+}
+
+func TestPendingChoiceProtectsGamesFromConcurrentDeletion(t *testing.T) {
+	f := newFixture(t)
+	a, b, step := luckyChoice(t, f)
+	if err := f.events.DeleteGame(f.ctx, f.alice, "lbr", b.ID); !errors.Is(err, events.ErrConflict) {
+		t.Fatalf("delete pending option: %v", err)
+	}
+	var selected api.PlayerView
+	var chooseErr, deleteErr error
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		<-start
+		selected, chooseErr = f.play.Choose(f.ctx, "lbr", f.alice, step, a.ID)
+	})
+	wg.Go(func() {
+		<-start
+		deleteErr = f.events.DeleteGame(f.ctx, f.alice, "lbr", a.ID)
+	})
+	close(start)
+	wg.Wait()
+	if chooseErr != nil || !errors.Is(deleteErr, events.ErrConflict) || selected.Turn.Playthrough.GameID != a.ID {
+		t.Fatalf("choice and delete: game=%+v choose=%v delete=%v", selected.Turn, chooseErr, deleteErr)
+	}
+	if err := f.events.DeleteGame(f.ctx, f.alice, "lbr", b.ID); err != nil {
+		t.Fatalf("delete unchosen historical option: %v", err)
+	}
+}
+
+func TestLuckyChoiceRecoversDeletedLegacyOptions(t *testing.T) {
+	f := newFixture(t)
+	a, b, step := luckyChoice(t, f)
+	f.addGame(f.bob, "Чужая игра", 5, 90, 2024)
+	eventID, err := f.play.EventID(f.ctx, "lbr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Bypass the new application guard to reproduce a state saved by the old API.
+	if _, err := f.st.DeleteGame(f.ctx, db.DeleteGameParams{ID: a.ID, EventID: eventID}); err != nil {
+		t.Fatal(err)
+	}
+	v := f.view(f.alice)
+	if len(v.Turn.Current.Options) != 1 || v.Turn.Current.Options[0].ID != b.ID {
+		t.Fatalf("remaining options = %+v", v.Turn.Current.Options)
+	}
+	if _, err := f.play.Choose(f.ctx, "lbr", f.alice, step, a.ID); !errors.Is(err, events.ErrConflict) {
+		t.Fatalf("stale choice: %v", err)
+	}
+	if _, err := f.st.DeleteGame(f.ctx, db.DeleteGameParams{ID: b.ID, EventID: eventID}); err != nil {
+		t.Fatal(err)
+	}
+	v = f.view(f.alice)
+	if v.Turn.Waiting == "" || len(v.Turn.Current.Options) != 0 {
+		t.Fatalf("should await a game in own pool: %+v", v.Turn)
+	}
+	c := f.addGame(f.alice, "Новый вариант", 5, 90, 2024)
+	v = f.view(f.alice)
+	if v.Turn.Current.ID != step || v.Turn.Waiting != "" || len(v.Turn.Current.Options) != 1 || v.Turn.Current.Options[0].ID != c.ID {
+		t.Fatalf("recovered step = %+v", v.Turn)
+	}
+	v, err = f.play.Choose(f.ctx, "lbr", f.alice, step, c.ID)
+	if err != nil || v.Turn.Playthrough.GameID != c.ID {
+		t.Fatalf("recovered choice = %+v, %v", v.Turn, err)
+	}
+}
+
+func TestExportReadsGrantAndCatalogInOneSnapshot(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.events.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &api.EventSettings{StartSpins: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	f.spin(f.alice, "reflex") // persist the initial turns before starting the export
+
+	var granted api.GrantItemResponse
+	_, err := f.play.readWith(f.ctx, "lbr", f.admin, func(ss *session) error {
+		// Commit writes from separate connections after the export has read
+		// membership, the catalog and state, but before reading journal/audit.
+		f.addGame(f.alice, "Новая игра", 10, 90, 2024)
+		f.spin(f.alice, "Новая игра")
+		var err error
+		granted, _, err = f.play.GrantItem(f.ctx, "lbr", f.admin, api.GrantItemRequest{
+			RequestID: "32ad7502-b100-4161-a472-9391f4bd547b", TargetUserID: f.alice.ID,
+			DefID: "parachute", Reason: "Выдано во время экспорта",
+		})
+		if err != nil {
+			return err
+		}
+		doc, err := f.play.exportSnapshot(f.ctx, ss)
+		if err != nil {
+			return err
+		}
+		if len(doc.Games) != 0 || len(doc.State.Playthroughs) != 0 || len(doc.State.Items) != 1 ||
+			len(doc.Grants) != 0 || len(doc.Activity) != 1 {
+			t.Fatalf("mixed export: %+v", doc)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := f.play.Export(f.ctx, "lbr", f.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc exportDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Games) != 1 || len(doc.State.Playthroughs) != 1 || len(doc.State.Items) != 2 ||
+		doc.State.Items[1].ID != granted.Item.ID || len(doc.Grants) != 1 ||
+		len(doc.Activity) != 3 || doc.Activity[0].ID != granted.ActivityID {
+		t.Fatalf("fresh export did not include complete writes: %+v", doc)
 	}
 }

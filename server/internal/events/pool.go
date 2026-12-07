@@ -325,7 +325,7 @@ func (s *Service) DeleteGame(ctx context.Context, u *auth.User, slug string, id 
 				return err
 			}
 			if used {
-				return fmt.Errorf("%w: игра уже выпадала на колесе, её нельзя удалить — только исправить", ErrConflict)
+				return fmt.Errorf("%w: игра уже выпадала на колесе или доступна для выбора; её можно только исправить", ErrConflict)
 			}
 		}
 		_, err = q.DeleteGame(ctx, db.DeleteGameParams{ID: id, EventID: ev.ID})
@@ -345,6 +345,9 @@ func cleanDescription(raw json.RawMessage, current *string) (*string, error) {
 		return nil, nil
 	}
 	text := strings.TrimSpace(*value)
+	if strings.ContainsRune(text, 0) {
+		return nil, invalid("описание не должно содержать нулевой символ")
+	}
 	if utf8.RuneCountInString(text) > 1000 {
 		return nil, invalid("описание — не больше 1000 символов")
 	}

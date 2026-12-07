@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { useActivityStats, useLeaderboard } from '@/api/play'
+import { DefaultJournalTimeZone } from '@/api/types.gen'
 import { ErrorText, Input, Loading } from '@/components/ui'
 import { playerPath } from '@/lib/paths'
 import { useDisplayPref } from '@/lib/displayPrefs'
@@ -11,6 +12,7 @@ export function BoardTab() {
   const { event } = useEventContext()
   const board = useLeaderboard(event.slug)
   const activity = useActivityStats(event.slug)
+  const journalTimeZone = activity.data?.timeZone ?? event.settings.journalTimeZone ?? DefaultJournalTimeZone
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<'points' | 'completed' | 'averageRating'>('points')
   const [player, setPlayer] = useState<number>()
@@ -38,6 +40,7 @@ export function BoardTab() {
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {stats.map(([label, value], i) => <div key={label} className="stat min-w-0">
         <span className="text-[11px] uppercase text-dim sm:text-xs">{label}</span>
+        {i === 3 && <span className="text-xs text-sub">{journalTimeZone}</span>}
         <strong className={i === 2 ? 'truncate text-base accent-primary sm:text-lg' : `font-mono text-xl sm:text-2xl ${i === 3 ? 'text-[var(--accent-info)]' : ''}`}>{value ?? '—'}</strong>
       </div>)}
     </div>
@@ -86,7 +89,7 @@ export function BoardTab() {
         </>}
       </section>
       <div className="contents lg:col-span-4 lg:block lg:self-stretch">
-        <EventFeed slug={event.slug} members={event.members} onPlayer={openPlayer} hasBoard={(id) => rows.some((row) => row.player.id === id)} />
+        <EventFeed slug={event.slug} timeZone={journalTimeZone} members={event.members} onPlayer={openPlayer} hasBoard={(id) => rows.some((row) => row.player.id === id)} />
       </div>
     </div>
     <dialog ref={dialog} className="player-sheet space-y-4" aria-label="Сводка участника" onClick={(e) => {

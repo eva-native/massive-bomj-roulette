@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useActivityFeed } from '@/api/play'
 import type { Member } from '@/api/types.gen'
 import { ActivityTime } from '@/components/ActivityTime'
@@ -10,15 +10,20 @@ const tones: Record<FeedType, string> = {
   Колесо: 'log-wheel', Предметы: 'log-item', Судья: 'log-judge',
 }
 
-export function EventFeed({ slug, members, judge = false, onPlayer, hasBoard }: {
-  slug: string; members: Member[]; judge?: boolean; onPlayer?: (id: number) => void; hasBoard?: (id: number) => boolean
+export function EventFeed({ slug, timeZone, members, judge = false, onPlayer, hasBoard }: {
+  slug: string; timeZone: string; members: Member[]; judge?: boolean; onPlayer?: (id: number) => void; hasBoard?: (id: number) => boolean
 }) {
   const feed = useActivityFeed(slug)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(id)
+  }, [])
   const [filter, setFilter] = useState<FeedType>('Все')
   const aside = useRef<HTMLElement>(null)
   const filters = useRef<HTMLDivElement>(null)
   const byName = [...members].sort((a, b) => b.name.length - a.name.length)
-  const rows = (feed.data?.pages.flat() ?? []).map((row) => ({
+  const rows = feed.entries.map((row) => ({
     ...activityDisplay(row, byName), id: row.id, at: row.createdAt, delta: row.pointsDelta, changes: row.pointChanges, targetId: row.targetUserId,
   }))
   const shown = rows.filter((row) => judge ? row.type === 'Судья' : filter === 'Все' || row.type === filter)
@@ -70,7 +75,7 @@ export function EventFeed({ slug, members, judge = false, onPlayer, hasBoard }: 
         const player = row.playerId
         return <li key={row.id} className="space-y-1.5 p-3 text-xs hover:bg-[var(--bg-hover)]">
           <div className="flex items-center gap-1.5">
-            <ActivityTime at={row.at} clock />
+            <ActivityTime at={row.at} clock timeZone={timeZone} clockNow={now} />
             <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${tones[row.type]}`}>{row.type}</span>
             {row.delta != null && <span className="font-mono text-sub">{signed(row.delta)} очк.</span>}
           </div>
@@ -89,8 +94,8 @@ export function EventFeed({ slug, members, judge = false, onPlayer, hasBoard }: 
           </ul>}
         </li>
       })}
-      {feed.hasNextPage && <li className="p-3 text-center">
-        <button type="button" className="text-sm text-link hover:underline" disabled={feed.isFetching} onClick={() => void feed.fetchNextPage()}>Показать более ранние события</button>
+      {feed.hasOlder && <li className="p-3 text-center">
+        <button type="button" className="text-sm text-link hover:underline" disabled={feed.isFetchingOlder} onClick={() => void feed.loadOlder()}>Показать более ранние события</button>
       </li>}
     </ul>
   </aside>

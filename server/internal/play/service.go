@@ -78,6 +78,7 @@ type session struct {
 	members          map[game.PlayerID]db.ListMembersRow
 	webhook          string
 	frozen           *frozenDoc // final standings of a finished event
+	frozenRaw        []byte     // original snapshot, for archive-only fields
 	freeze           *frozenDoc // set by FinishEvent; saved with the snapshot
 	q                *db.Queries
 	acts             []activity
@@ -265,9 +266,7 @@ func (s *Service) load(ctx context.Context, q *db.Queries, slug string, viewer *
 			if err := json.Unmarshal(raw, ss.frozen); err != nil {
 				return nil, fmt.Errorf("play: frozen: %w", err)
 			}
-			if err := ss.readFrozenProofs(raw); err != nil {
-				return nil, err
-			}
+			ss.frozenRaw = raw
 		}
 	}
 
@@ -328,20 +327,47 @@ func toGameSettings(in api.EventSettings) game.Settings {
 	return out
 }
 
-// read loads the event for viewing. If loading started turns for new
-// players, they are saved first so step ids stay stable.
 func (s *Service) read(ctx context.Context, slug string, viewer *auth.User) (*session, error) {
-	ss, err := s.load(ctx, s.st.Queries, slug, viewer, false)
-	if err != nil || !ss.dirty {
-		return ss, err
+	return s.readWith(ctx, slug, viewer, nil)
+}
+
+// readWith keeps any additional queries for a view in the same snapshot.
+// Initial turns are saved separately before exposing their step IDs.
+func (s *Service) readWith(ctx context.Context, slug string, viewer *auth.User, visit func(*session) error) (*session, error) {
+	for {
+		ss, err := s.readSnapshot(ctx, slug, viewer, visit)
+		if err != nil || !ss.dirty {
+			return ss, err
+		}
+		if err := s.write(ctx, slug, viewer, func(current *session) error {
+			current.skipWrite = !current.dirty
+			return nil
+		}); err != nil {
+			return nil, err
+		}
 	}
-	if err := s.write(ctx, slug, viewer, func(current *session) error {
-		current.skipWrite = !current.dirty
-		return nil
-	}); err != nil {
+}
+
+func (s *Service) readSnapshot(ctx context.Context, slug string, viewer *auth.User, visit func(*session) error) (*session, error) {
+	tx, err := s.st.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
 		return nil, err
 	}
-	return s.load(ctx, s.st.Queries, slug, viewer, false)
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	ss, err := s.load(ctx, s.st.WithTx(tx), slug, viewer, false)
+	if err != nil {
+		return nil, err
+	}
+	if !ss.dirty && visit != nil {
+		if err := visit(ss); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	ss.q = nil // subsequent reads must go through readWith
+	return ss, nil
 }
 
 // write runs fn on the locked event and saves the snapshot and journal.

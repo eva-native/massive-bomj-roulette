@@ -222,6 +222,9 @@ func (s *Service) ConfirmPlaythrough(ctx context.Context, slug string, viewer *a
 			return fmt.Errorf("%w: заявка изменилась, обновите очередь", events.ErrConflict)
 		}
 		reason := strings.TrimSpace(req.Reason)
+		if strings.ContainsRune(reason, 0) {
+			return &events.InvalidError{Msg: "причина не должна содержать нулевой символ"}
+		}
 		if req.PointsOverride != nil {
 			switch {
 			case !req.Accept || pt.Outcome == game.OutcomeTech:
@@ -416,9 +419,14 @@ func (ss *session) readFrozenProofs(raw []byte) error {
 	if err := json.Unmarshal(raw, &old); err != nil {
 		return fmt.Errorf("play: frozen proof: %w", err)
 	}
+	proofs := make(map[int64]bool)
+	for _, pt := range ss.st.Playthroughs {
+		if pt.Proof != "" {
+			proofs[pt.ID] = true
+		}
+	}
 	archive := func(r report) {
-		pt := ss.st.Playthrough(r.ID)
-		if r.Proof != "" && (pt == nil || pt.Proof == "") {
+		if r.Proof != "" && !proofs[r.ID] {
 			ss.archiveProof(r.ID, r.Proof)
 		}
 	}
@@ -443,12 +451,26 @@ type exportEvent struct {
 
 // Export returns the whole event as JSON. Judges only.
 func (s *Service) Export(ctx context.Context, slug string, viewer *auth.User) ([]byte, error) {
-	ss, err := s.read(ctx, slug, viewer)
+	var doc exportDoc
+	_, err := s.readWith(ctx, slug, viewer, func(ss *session) error {
+		var err error
+		doc, err = s.exportSnapshot(ctx, ss)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
+	return json.MarshalIndent(doc, "", "  ")
+}
+
+func (s *Service) exportSnapshot(ctx context.Context, ss *session) (exportDoc, error) {
 	if err := requireJudge(ss); err != nil {
-		return nil, err
+		return exportDoc{}, err
+	}
+	if len(ss.frozenRaw) > 0 {
+		if err := ss.readFrozenProofs(ss.frozenRaw); err != nil {
+			return exportDoc{}, err
+		}
 	}
 	var settings api.EventSettings
 	_ = json.Unmarshal(ss.ev.Settings, &settings)
@@ -456,9 +478,9 @@ func (s *Service) Export(ctx context.Context, slug string, viewer *auth.User) ([
 	if settings.JournalTimeZone == "" {
 		settings.JournalTimeZone = api.DefaultJournalTimeZone
 	}
-	acts, err := s.Activity(ctx, slug, maxExportActivity)
+	acts, err := listActivity(ctx, ss.q, ss.ev.ID, maxExportActivity, nil)
 	if err != nil {
-		return nil, err
+		return exportDoc{}, err
 	}
 	doc := exportDoc{
 		ExportedAt: time.Now().UTC(),
@@ -477,7 +499,7 @@ func (s *Service) Export(ctx context.Context, slug string, viewer *auth.User) ([
 	}
 	grants, err := ss.q.ListGrants(ctx, ss.ev.ID)
 	if err != nil {
-		return nil, err
+		return exportDoc{}, err
 	}
 	for _, grant := range grants {
 		doc.Grants = append(doc.Grants, exportGrant{ActorUserID: grant.ActorID, Request: grant.Request, Response: grant.Response})
@@ -490,7 +512,7 @@ func (s *Service) Export(ctx context.Context, slug string, viewer *auth.User) ([
 	} else {
 		doc.Leaderboard = s.leaderboard(ss)
 	}
-	return json.MarshalIndent(doc, "", "  ")
+	return doc, nil
 }
 
 const maxExportActivity = 1_000_000
@@ -604,31 +626,31 @@ func (s *Service) Leaderboard(ctx context.Context, slug string, viewer *auth.Use
 
 // Queue lists what waits for a judge. Judges only.
 func (s *Service) Queue(ctx context.Context, slug string, viewer *auth.User) ([]api.QueueEntry, error) {
-	ss, err := s.read(ctx, slug, viewer)
-	if err != nil {
-		return nil, err
-	}
-	if err := requireJudge(ss); err != nil {
-		return nil, err
-	}
-	if ss.frozen != nil {
-		return []api.QueueEntry{}, nil
-	}
-	out := s.queue(ss)
-	totals, err := s.st.PlayTimeTotals(ctx, ss.ev.ID)
-	if err != nil {
-		return nil, err
-	}
-	byPt := map[int64]int64{}
-	for _, t := range totals {
-		byPt[t.PlaythroughID] = t.TotalMs
-	}
-	for _, e := range out {
-		if e.Playthrough != nil {
-			e.Playthrough.TimerMs = byPt[e.Playthrough.ID]
+	out := []api.QueueEntry{}
+	_, err := s.readWith(ctx, slug, viewer, func(ss *session) error {
+		if err := requireJudge(ss); err != nil {
+			return err
 		}
-	}
-	return out, nil
+		if ss.frozen != nil {
+			return nil
+		}
+		totals, err := ss.q.PlayTimeTotals(ctx, ss.ev.ID)
+		if err != nil {
+			return err
+		}
+		byPt := map[int64]int64{}
+		for _, t := range totals {
+			byPt[t.PlaythroughID] = t.TotalMs
+		}
+		out = s.queue(ss)
+		for _, e := range out {
+			if e.Playthrough != nil {
+				e.Playthrough.TimerMs = byPt[e.Playthrough.ID]
+			}
+		}
+		return nil
+	})
+	return out, err
 }
 
 func (s *Service) Activity(ctx context.Context, slug string, limit int) ([]api.ActivityEntry, error) {
@@ -640,10 +662,14 @@ func (s *Service) ActivityPage(ctx context.Context, slug string, limit int, befo
 	if err != nil {
 		return nil, notFound(err)
 	}
+	return listActivity(ctx, s.st.Queries, ev.ID, limit, beforeID)
+}
+
+func listActivity(ctx context.Context, q *db.Queries, eventID int64, limit int, beforeID *int64) ([]api.ActivityEntry, error) {
 	if limit <= 0 || limit > 200 && limit != maxExportActivity {
 		limit = 50
 	}
-	rows, err := s.st.ListActivity(ctx, db.ListActivityParams{EventID: ev.ID, Limit: int32(limit), BeforeID: beforeID})
+	rows, err := q.ListActivity(ctx, db.ListActivityParams{EventID: eventID, Limit: int32(limit), BeforeID: beforeID})
 	if err != nil {
 		return nil, err
 	}
@@ -679,12 +705,54 @@ func (s *Service) ActivityStats(ctx context.Context, slug, date string) (api.Act
 	if date == "" {
 		date = time.Now().In(loc).Format(time.DateOnly)
 	}
-	start, err := time.ParseInLocation(time.DateOnly, date, loc)
-	if err != nil {
+	// Parse the date without normalizing nonexistent local midnights.
+	day, err := time.Parse(time.DateOnly, date)
+	if err != nil || day.Year() == 0 {
 		return api.ActivityStats{}, &events.InvalidError{Msg: "дата должна быть в формате ГГГГ-ММ-ДД"}
 	}
-	count, err := s.st.CountActivity(ctx, db.CountActivityParams{EventID: ev.ID, DayStart: start, DayEnd: start.AddDate(0, 0, 1)})
+	starts, ends := journalDayRanges(day, loc)
+	if len(starts) == 0 {
+		return api.ActivityStats{Date: date, TimeZone: loc.String()}, nil
+	}
+	count, err := s.st.CountActivity(ctx, db.CountActivityParams{
+		EventID: ev.ID, RangeStarts: starts, RangeEnds: ends,
+	})
 	return api.ActivityStats{Date: date, TimeZone: loc.String(), Count: count}, err
+}
+
+// journalDayRanges intersects the local calendar date with each constant-offset
+// interval. Some dates never occur, and a rollback across midnight can split a
+// date into disjoint ranges. Use the same timezone data as the default date.
+func journalDayRanges(day time.Time, loc *time.Location) (starts, ends []time.Time) {
+	nextDay := day.AddDate(0, 0, 1)
+	limit := nextDay.AddDate(0, 0, 1)
+	for at := day.AddDate(0, 0, -1); at.Before(limit); {
+		local := at.In(loc)
+		_, offset := local.Zone()
+		_, until := local.ZoneBounds()
+		if !until.IsZero() && !until.After(at) {
+			// Projected rules can report the end of a 365-day year on
+			// December 31 of a leap year, after its last transition.
+			until = time.Date(at.Year()+1, time.January, 1, 0, 0, 0, 0, time.UTC)
+		}
+		if until.IsZero() || until.After(limit) {
+			until = limit
+		}
+		start := day.Add(-time.Duration(offset) * time.Second)
+		end := nextDay.Add(-time.Duration(offset) * time.Second)
+		if at.After(start) {
+			start = at
+		}
+		if until.Before(end) {
+			end = until
+		}
+		if start.Before(end) {
+			starts = append(starts, start)
+			ends = append(ends, end)
+		}
+		at = until.UTC()
+	}
+	return starts, ends
 }
 
 // EventID resolves a slug for live subscriptions.
@@ -703,9 +771,8 @@ func notFound(err error) error {
 	return err
 }
 
-// gameInUse reports whether a game was spun or played, so deleting it would
-// break the history.
-func gameInUse(st *game.State, gameID int64) bool {
+// gameInUse protects game history and choices the player can still make.
+func (s *Service) gameInUse(st *game.State, gameID int64) bool {
 	for _, pt := range st.Playthroughs {
 		if pt.Game == gameID {
 			return true
@@ -716,14 +783,23 @@ func gameInUse(st *game.State, gameID int64) bool {
 			return true
 		}
 	}
+	for _, player := range st.Players {
+		if turn := st.CurrentTurn(player.ID); turn != nil {
+			for _, step := range turn.Steps {
+				if step.Kind == game.StepChooseGame && !step.Done && slices.Contains(s.eng.GameChoiceOptions(st, turn, step), gameID) {
+					return true
+				}
+			}
+		}
+	}
 	return false
 }
 
-// GameInUse lets the events service refuse deleting games that were played.
+// GameInUse lets the events service check whether a game can be deleted.
 func (s *Service) GameInUse(ctx context.Context, q *db.Queries, slug string, gameID int64) (bool, error) {
 	ss, err := s.load(ctx, q, slug, nil, false)
 	if err != nil {
 		return false, err
 	}
-	return gameInUse(ss.st, gameID), nil
+	return s.gameInUse(ss.st, gameID), nil
 }

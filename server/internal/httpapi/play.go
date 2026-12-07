@@ -137,11 +137,19 @@ func (s *Server) confirmGame(w http.ResponseWriter, r *http.Request) {
 	if !ok || !requireLogin(w, r) {
 		return
 	}
-	var req api.ConfirmPlaythroughRequest
+	var req struct {
+		api.ConfirmPlaythroughRequest
+		Accept *bool `json:"accept"`
+	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := s.play.ConfirmPlaythrough(r.Context(), r.PathValue("slug"), user(r), id, req); err != nil {
+	if req.Accept == nil {
+		writeError(w, http.StatusBadRequest, "укажите accept: true или false")
+		return
+	}
+	req.ConfirmPlaythroughRequest.Accept = *req.Accept
+	if err := s.play.ConfirmPlaythrough(r.Context(), r.PathValue("slug"), user(r), id, req.ConfirmPlaythroughRequest); err != nil {
 		s.serviceError(w, err)
 		return
 	}

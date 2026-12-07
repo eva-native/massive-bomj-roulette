@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import type { EventDetail, ItemDef, Me } from '@/api/types.gen'
@@ -75,6 +75,48 @@ it('sends movie metadata and renders the shared server record', async () => {
   expect(await screen.findByText('★ 8.7')).toBeInTheDocument()
   expect(backend.requests.find((r) => r.method === 'POST' && r.url.endsWith('/movies'))?.body)
     .toEqual({ title: 'Интерстеллар', year: 2014, rating: 8.7 })
+})
+
+it('omits untouched movie metadata and sends null for an explicit clear', async () => {
+  const backend = fakeBackend({ me: judge })
+  const movie = { id: 7, title: 'Фильм', addedBy: 1, addedByName: 'Судья', year: 2014, rating: 8.7 }
+  backend.addEvent('lbr', 'ЛБР', judge)
+  let current = movie
+  backend.on('GET', /\/movies$/, () => [current])
+  const patch = vi.fn((body) => (current = { ...current, ...body }))
+  backend.on('PATCH', /\/movies\/7$/, patch)
+  vi.stubGlobal('fetch', backend.fetch)
+  renderApp('/e/lbr/movies')
+  fireEvent.click(await screen.findByRole('button', { name: 'Изменить' }))
+  current = { ...movie, rating: 9.1 }
+  fireEvent.change(screen.getByDisplayValue('Фильм'), { target: { value: 'Новое название' } })
+  fireEvent.change(screen.getByDisplayValue('2014'), { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+  expect(await screen.findByText('★ 9.1')).toBeInTheDocument()
+  expect(patch).toHaveBeenCalledWith({ title: 'Новое название', year: null })
+})
+
+it('does not overwrite a game description added while an editor was open', async () => {
+  const backend = fakeBackend({ me: judge })
+  backend.addEvent('lbr', 'ЛБР', judge)
+  let current = { id: 7, title: 'Portal', hltbHours: 3, rating: 90, year: 2007, specialKey: '', basePoints: 6, addedBy: judge.id, addedByName: judge.name, coverUrl: '', description: null as string | null }
+  backend.on('GET', /\/games$/, () => [current])
+  const patch = vi.fn((body) => (current = { ...current, ...body }))
+  backend.on('PATCH', /\/games\/7$/, patch)
+  vi.stubGlobal('fetch', backend.fetch)
+  renderApp('/e/lbr/games')
+  fireEvent.click(await screen.findByRole('button', { name: 'Изменить' }))
+  current = { ...current, description: 'Описание из другой вкладки' }
+  fireEvent.change(screen.getByDisplayValue('Portal'), { target: { value: 'Portal 2' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+  expect(await screen.findByText('Portal 2')).toBeInTheDocument()
+  expect(patch.mock.calls[0]?.[0]).not.toHaveProperty('description')
+  expect(current.description).toBe('Описание из другой вкладки')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Изменить' }))
+  fireEvent.change(screen.getByDisplayValue('Описание из другой вкладки'), { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+  await waitFor(() => expect(patch.mock.calls[1]?.[0]).toHaveProperty('description', null))
 })
 
 it('focuses a movie title on edit and restores the trigger on Escape', async () => {

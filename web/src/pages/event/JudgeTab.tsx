@@ -1,8 +1,10 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Navigate } from 'react-router'
+import { ApiError } from '@/api/client'
 import { useItems } from '@/api/events'
+import { useMe } from '@/api/hooks'
 import { useGrantItem, useQueue } from '@/api/play'
-import type { GrantItemRequest, QueueEntry } from '@/api/types.gen'
+import { DefaultJournalTimeZone, type GrantItemRequest, type QueueEntry } from '@/api/types.gen'
 import { Button } from '@/components/Button'
 import { Card, ErrorText, Field, Loading, Select, Textarea } from '@/components/ui'
 import { showNotice } from '@/lib/notice'
@@ -16,9 +18,8 @@ export function JudgeTab() {
   const isJudge = event.me?.isJudge ?? false
   const active = event.status === 'active'
   const queue = useQueue(event.slug, isJudge && active)
+  const { data: me } = useMe()
   if (!isJudge) return <Navigate to=".." replace />
-  if (active && queue.isPending) return <Loading />
-  if (active && queue.isError) return <ErrorText error={queue.error} />
   const pending = active ? queue.data ?? [] : []
   const groups = new Map<number, QueueEntry[]>()
   for (const entry of pending) groups.set(entry.player.id, [...(groups.get(entry.player.id) ?? []), entry])
@@ -28,7 +29,9 @@ export function JudgeTab() {
         <h2 className="text-sm font-bold uppercase tracking-wider">Очередь заявок на проверку</h2>
         <span className="font-mono text-xs text-sub">{pending.length} {plural(pending.length, 'заявка', 'заявки', 'заявок')}</span>
       </header>
-      {!pending.length && <p className="p-6 text-center text-xs text-sub">Очередь заявок пуста.</p>}
+      {active && queue.isPending && <Loading />}
+      {active && queue.error && <div className="p-4"><ErrorText error={queue.error} /></div>}
+      {!pending.length && (!active || queue.isSuccess) && <p className="p-6 text-center text-xs text-sub">Очередь заявок пуста.</p>}
       <div className="divide-y divide-[var(--border-base)]">{[...groups].map(([id, entries]) => <section key={id}>
         <h3 className="sr-only">{entries[0]?.player.name} · {entries.length} {plural(entries.length, 'заявка', 'заявки', 'заявок')}</h3>
         <ul className="divide-y divide-[var(--border-base)]">{[...entries].sort((a, b) => Number(b.kind === 'playthrough') - Number(a.kind === 'playthrough')).map((entry) => (
@@ -37,8 +40,8 @@ export function JudgeTab() {
       </section>)}</div>
     </section>
     <div className="min-w-0 space-y-6 lg:col-span-4">
-      {active && <GrantBonus key={event.slug} />}
-      <EventFeed slug={event.slug} members={event.members} judge />
+      {me && <GrantBonus key={`${event.slug}:${me.id}`} userId={me.id} active={active} />}
+      <EventFeed slug={event.slug} timeZone={event.settings.journalTimeZone ?? DefaultJournalTimeZone} members={event.members} judge />
     </div>
   </div>
 }
@@ -51,32 +54,76 @@ function requestID() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
-function GrantBonus() {
+function pendingGrant(key: string): GrantItemRequest | undefined {
+  try {
+    const raw = sessionStorage.getItem(key)
+    if (raw === null) return undefined
+    const req = JSON.parse(raw) as Partial<GrantItemRequest> | null
+    if (req && typeof req.requestId === 'string' && typeof req.targetUserId === 'number' &&
+      typeof req.defId === 'string' && typeof req.reason === 'string') {
+      return { requestId: req.requestId, targetUserId: req.targetUserId, defId: req.defId, reason: req.reason }
+    }
+  } catch { /* No readable saved request. */ }
+}
+
+function GrantBonus({ userId, active }: { userId: number; active: boolean }) {
   const { event } = useEventContext()
-  const items = useItems(event.slug)
+  const items = useItems(event.slug, active)
   const grant = useGrantItem(event.slug)
   const [recipient, setRecipient] = useState('')
   const [defId, setDefId] = useState('')
   const [reason, setReason] = useState('')
-  const last = useRef<GrantItemRequest>(undefined)
+  const key = `mbr:pending-grant:${userId}:${event.slug}`
+  const [unresolved, setUnresolved] = useState(() => pendingGrant(key))
+  const [storageError, setStorageError] = useState<Error | null>(null)
   const players = event.members.filter((member) => member.isParticipant)
   const bonuses = items.data?.filter((item) => item.grantable) ?? []
   const valid = players.some((player) => String(player.userId) === recipient) && bonuses.some((item) => item.id === defId) &&
     reason.trim() !== '' && [...reason.trim()].length <= 500
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    if (!valid || grant.isPending) return
-    const targetUserId = Number(recipient)
-    if (last.current?.targetUserId !== targetUserId || last.current.defId !== defId || last.current.reason !== reason.trim()) {
-      last.current = { requestId: requestID(), targetUserId, defId, reason: reason.trim() }
-    }
-    grant.mutate(last.current, { onSuccess: ({ item }) => {
-      last.current = undefined
+  const clearPending = () => {
+    try { sessionStorage.removeItem(key) } catch { /* A later repeat is still safe. */ }
+    setUnresolved(undefined)
+  }
+  const send = (req: GrantItemRequest) => grant.mutate(req, {
+    onSuccess: ({ item }) => {
+      clearPending()
       setReason('')
       showNotice(`Выдан бонус «${item.name}»`, 'success')
-    } })
+    },
+    onError: (error) => {
+      // These responses rule out a committed grant with this payload.
+      if (error instanceof ApiError && [400, 404, 409].includes(error.status)) clearPending()
+    },
+  })
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!active || !valid || grant.isPending || unresolved) return
+    const req = { requestId: requestID(), targetUserId: Number(recipient), defId, reason: reason.trim() }
+    try {
+      sessionStorage.setItem(key, JSON.stringify(req))
+    } catch {
+      setStorageError(new Error('Браузер не смог сохранить запрос для безопасного повтора. Бонус не отправлен.'))
+      return
+    }
+    setStorageError(null)
+    setUnresolved(req)
+    send(req)
   }
+
+  if (unresolved) {
+    const player = players.find((p) => p.userId === unresolved.targetUserId)
+    const bonus = items.data?.find((item) => item.id === unresolved.defId)
+    return <Card className="space-y-3">
+      <h2 className="text-sm font-bold">Незавершённая выдача</h2>
+      <p className="text-sm text-sub">{bonus?.name ?? unresolved.defId} → {player?.displayName ?? player?.name ?? `Игрок #${unresolved.targetUserId}`}</p>
+      <p className="whitespace-pre-wrap text-sm text-sub">{unresolved.reason}</p>
+      <Button disabled={grant.isPending} onClick={() => send(unresolved)}>Повторить отправку</Button>
+      <ErrorText error={grant.error} />
+    </Card>
+  }
+  if (!active) return null
   return <Card className="space-y-3">
     <h2 className="text-sm font-bold">Выдать бонус</h2>
     <form onSubmit={submit} className="space-y-2">
@@ -96,7 +143,7 @@ function GrantBonus() {
         <Textarea value={reason} onChange={(e) => setReason(e.target.value)} disabled={grant.isPending} />
       </Field>
       <Button type="submit" disabled={!valid || grant.isPending}>Выдать в Карман</Button>
-      <ErrorText error={items.error ?? grant.error} />
+      <ErrorText error={storageError ?? items.error ?? grant.error} />
     </form>
   </Card>
 }

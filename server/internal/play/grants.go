@@ -56,6 +56,9 @@ func (s *Service) GrantItem(ctx context.Context, slug string, viewer *auth.User,
 		if n := utf8.RuneCountInString(req.Reason); n == 0 || n > 500 {
 			return &events.InvalidError{Msg: "укажите причину выдачи (до 500 символов)"}
 		}
+		if strings.ContainsRune(req.Reason, 0) {
+			return &events.InvalidError{Msg: "причина выдачи не должна содержать нулевой символ"}
+		}
 		target := game.PlayerID(req.TargetUserID)
 		member, exists := ss.members[target]
 		if !exists {

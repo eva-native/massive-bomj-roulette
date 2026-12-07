@@ -83,18 +83,21 @@ func (q *Queries) AddPlayTime(ctx context.Context, arg AddPlayTimeParams) (int64
 }
 
 const countActivity = `-- name: CountActivity :one
-SELECT count(*) FROM activity
-WHERE event_id = $1 AND created_at >= $2 AND created_at < $3
+SELECT count(*)
+FROM unnest($2::timestamptz[]) WITH ORDINALITY AS day(start_at, idx)
+JOIN activity ON event_id = $1
+  AND created_at >= day.start_at
+  AND created_at < ($3::timestamptz[])[day.idx]
 `
 
 type CountActivityParams struct {
-	EventID  int64
-	DayStart time.Time
-	DayEnd   time.Time
+	EventID     int64
+	RangeStarts []time.Time
+	RangeEnds   []time.Time
 }
 
 func (q *Queries) CountActivity(ctx context.Context, arg CountActivityParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countActivity, arg.EventID, arg.DayStart, arg.DayEnd)
+	row := q.db.QueryRow(ctx, countActivity, arg.EventID, arg.RangeStarts, arg.RangeEnds)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

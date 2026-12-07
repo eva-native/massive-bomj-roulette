@@ -25,8 +25,11 @@ ORDER BY a.id DESC
 LIMIT $2;
 
 -- name: CountActivity :one
-SELECT count(*) FROM activity
-WHERE event_id = $1 AND created_at >= sqlc.arg(day_start) AND created_at < sqlc.arg(day_end);
+SELECT count(*)
+FROM unnest(sqlc.arg(range_starts)::timestamptz[]) WITH ORDINALITY AS day(start_at, idx)
+JOIN activity ON event_id = $1
+  AND created_at >= day.start_at
+  AND created_at < (sqlc.arg(range_ends)::timestamptz[])[day.idx];
 
 -- name: GetGrant :one
 SELECT actor_id, request, response FROM event_grants WHERE event_id = $1 AND request_id = $2;

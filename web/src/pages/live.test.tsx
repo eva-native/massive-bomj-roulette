@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { STREAM_DOWN_NOTICE_MS, STREAM_REOPEN_FIRST_MS, STREAM_REOPEN_NOTICE_AFTER } from '@/api/play'
 import type { ActivityEntry, Me } from '@/api/types.gen'
@@ -136,6 +136,58 @@ describe('live stream', () => {
     expect(await screen.findByRole('heading', { name: 'ЛБР Зима' })).toBeInTheDocument()
     expect(notice()).not.toBeInTheDocument()
   })
+
+  it('updates the live head without refetching history and fills a gap on reconnect', async () => {
+    const backend = fakeBackend({ me: judge })
+    backend.addEvent('osen', 'ЛБР Осень', judge)
+    const rows = Array.from({ length: 1_200 }, (_, i): ActivityEntry => ({
+      id: 2 * (1_200 - i), kind: 'test', message: `Запись ${1_200 - i}`,
+      actorName: '', actorUserId: null, targetUserId: null, outcome: null, pointsDelta: null,
+      createdAt: '2026-11-16T10:00:00Z', spin: null,
+    }))
+    let newest = 1_050
+    const cursors: (number | null)[] = []
+    let releaseHead: (() => void) | undefined
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const url = new URL(input, 'https://example.test')
+      if (!url.pathname.endsWith('/activity')) return backend.fetch(input, init)
+      const before = url.searchParams.get('beforeId')
+      const cursor = before === null ? null : Number(before)
+      cursors.push(cursor)
+      if (newest === 1_051 && cursor === null) await new Promise<void>((resolve) => { releaseHead = resolve })
+      const page = rows.filter((row) => row.id <= 2 * newest && (cursor === null || row.id < cursor)).slice(0, 50)
+      return Response.json(page)
+    })
+    vi.stubGlobal('EventSource', FakeEventSource)
+    renderApp('/e/osen')
+    await screen.findByText('Запись 1050')
+    const es = FakeEventSource.last()
+    act(() => es.open())
+    const earlier = screen.getByRole('button', { name: 'Показать более ранние события' })
+    for (let page = 1; page < 20; page++) {
+      act(() => earlier.click())
+      await screen.findByText(`Запись ${1_001 - 50 * page}`)
+    }
+
+    cursors.length = 0
+    newest = 1_051
+    act(() => es.send())
+    await waitFor(() => expect(releaseHead).toBeDefined())
+    expect(earlier).toBeEnabled()
+    act(() => releaseHead?.())
+    await screen.findByText('Запись 1051')
+    expect(cursors).toEqual([null])
+
+    cursors.length = 0
+    act(() => es.fail())
+    newest = 1_172
+    act(() => es.open())
+    await screen.findByText('Запись 1172')
+    expect(cursors).toEqual([null, 2 * 1_123, 2 * 1_073])
+    const feed = within(screen.getByRole('list', { name: 'Лента событий' }))
+    expect(feed.getAllByText(/^Запись \d+$/).map((el) => el.textContent))
+      .toEqual(Array.from({ length: 1_122 }, (_, i) => `Запись ${1_172 - i}`))
+  }, 15_000)
 })
 
 describe('overlay', () => {

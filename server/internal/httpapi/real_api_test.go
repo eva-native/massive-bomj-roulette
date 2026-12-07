@@ -63,6 +63,8 @@ func TestCatalogPreferencesAndMemberProfileAPI(t *testing.T) {
 	var game api.Game
 	input := map[string]any{"title": "Portal", "hltbHours": 3, "rating": 90, "year": 2007, "description": "Головоломка"}
 	bob.do("POST", event+"/games", input, http.StatusCreated, &game)
+	input["description"] = "текст\x00описания"
+	bob.do("PATCH", event+"/games/"+itoa(game.ID), input, http.StatusBadRequest, nil)
 	delete(input, "description")
 	bob.do("PATCH", event+"/games/"+itoa(game.ID), input, http.StatusOK, &game)
 	if game.Description == nil || *game.Description != "Головоломка" {
@@ -101,5 +103,27 @@ func TestFinishAPIStillAcceptsLegacyProofWithoutRecordingIt(t *testing.T) {
 	}, http.StatusNoContent, nil)
 	if raw := alice.do("GET", event+"/export", nil, http.StatusOK, nil); strings.Contains(raw, "old-field-") {
 		t.Fatal("ignored proof reached archive")
+	}
+	var queue []api.QueueEntry
+	alice.do("GET", event+"/queue", nil, http.StatusOK, &queue)
+	confirm := event + "/playthroughs/" + itoa(queue[0].ID) + "/confirm"
+	revision := queue[0].Revision
+	for _, req := range []map[string]any{
+		{"revision": revision},
+		{"revision": revision, "accept": nil},
+		{"revision": revision, "accept": "false"},
+		{"revision": revision, "accept": true, "pointsOverride": 0, "reason": "Причина\x00поправки"},
+		{"revision": revision, "accept": false, "reason": "Причина\x00отклонения"},
+	} {
+		alice.do("POST", confirm, req, http.StatusBadRequest, nil)
+	}
+	alice.do("POST", event+"/grants", map[string]any{
+		"requestId": "32ad7502-b100-4161-a472-9391f4bd547b", "targetUserId": ev.Members[1].UserID,
+		"defId": "parachute", "reason": "Причина\x00выдачи",
+	}, http.StatusBadRequest, nil)
+	alice.do("GET", event+"/queue", nil, http.StatusOK, &queue)
+	if len(queue) != 1 || queue[0].Playthrough.Hours != 2 || *queue[0].Playthrough.Rating != 10 ||
+		len(queue[0].Playthrough.Effects) != 3 {
+		t.Fatalf("invalid requests changed the pending report: %+v", queue)
 	}
 }

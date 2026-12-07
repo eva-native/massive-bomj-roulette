@@ -164,15 +164,17 @@ function GameForm({
     coverUrl: initial.coverUrl,
     description: initial.description,
   })
+  const [originalDescription] = useState(() => initial.description?.trim() || null)
   const set = <K extends keyof GameInput>(key: K, value: GameInput[K]) => setForm((f) => ({ ...f, [key]: value }))
   const num = (v: string) => (v === '' ? 0 : Number(v))
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (disabled || pending) return
+    const description = form.description?.trim() || null
     onSubmit({
       ...form, submittedBy: participants && !form.specialKey ? form.submittedBy : undefined,
-      title: form.title.trim(), description: form.description === undefined ? undefined : form.description?.trim() || null,
+      title: form.title.trim(), description: description === originalDescription ? undefined : description,
     }, () => setForm({ ...emptyGame }))
   }
 

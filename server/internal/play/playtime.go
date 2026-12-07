@@ -44,12 +44,12 @@ func canEditPlayTime(ss *session, p game.PlayerID) bool {
 	return ss.member.IsJudge || ss.viewerID() == p && ss.member.IsParticipant
 }
 
-func (s *Service) playTime(ctx context.Context, ss *session, p game.PlayerID) (api.PlayTime, error) {
+func playTime(ctx context.Context, q *db.Queries, ss *session, p game.PlayerID) (api.PlayTime, error) {
 	pt := currentGame(ss, p)
 	if pt == nil || ss.frozen != nil {
 		return api.PlayTime{}, nil
 	}
-	total, err := s.st.GetPlayTime(ctx, db.GetPlayTimeParams{EventID: ss.ev.ID, PlaythroughID: pt.ID})
+	total, err := q.GetPlayTime(ctx, db.GetPlayTimeParams{EventID: ss.ev.ID, PlaythroughID: pt.ID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return api.PlayTime{}, err
 	}
@@ -58,14 +58,17 @@ func (s *Service) playTime(ctx context.Context, ss *session, p game.PlayerID) (a
 
 // PlayTime is the saved time of the game the player is playing now.
 func (s *Service) PlayTime(ctx context.Context, slug string, viewer *auth.User, playerID int64) (api.PlayTime, error) {
-	ss, err := s.read(ctx, slug, viewer)
-	if err != nil {
-		return api.PlayTime{}, err
-	}
-	if ss.st.Player(game.PlayerID(playerID)) == nil {
-		return api.PlayTime{}, events.ErrNotFound
-	}
-	return s.playTime(ctx, ss, game.PlayerID(playerID))
+	var out api.PlayTime
+	_, err := s.readWith(ctx, slug, viewer, func(ss *session) error {
+		p := game.PlayerID(playerID)
+		if ss.st.Player(p) == nil {
+			return events.ErrNotFound
+		}
+		var err error
+		out, err = playTime(ctx, ss.q, ss, p)
+		return err
+	})
+	return out, err
 }
 
 // UpdatePlayTime adds a timer session to the total or replaces the total.
@@ -88,7 +91,7 @@ func (s *Service) UpdatePlayTime(ctx context.Context, slug string, viewer *auth.
 	if !canEditPlayTime(ss, p) {
 		return api.PlayTime{}, fmt.Errorf("%w: это время другого участника", events.ErrForbidden)
 	}
-	cur, err := s.playTime(ctx, ss, p)
+	cur, err := playTime(ctx, s.st.Queries, ss, p)
 	if err != nil {
 		return api.PlayTime{}, err
 	}

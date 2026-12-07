@@ -33,8 +33,8 @@ export function useEvent(slug: string, enabled = true) {
   return useQuery({ queryKey: eventKeys.detail(slug), queryFn: () => api<EventDetail>(base(slug)), enabled })
 }
 
-export function useItems(slug: string) {
-  return useQuery({ queryKey: eventKeys.items(slug), queryFn: () => api<ItemDef[]>(`${base(slug)}/items`) })
+export function useItems(slug: string, enabled = true) {
+  return useQuery({ queryKey: eventKeys.items(slug), queryFn: () => api<ItemDef[]>(`${base(slug)}/items`), enabled })
 }
 
 export function useGames(slug: string) {

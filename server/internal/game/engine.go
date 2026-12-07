@@ -589,6 +589,38 @@ func (r *run) stepDone(t *Turn, st *Step) {
 	}
 }
 
+// GameChoiceOptions omits missing games from old saved choices. If a
+// wheel replacement lost all its options, the player keeps the right to
+// choose from the eligible wheel, including games added since the deletion.
+func (e *Engine) GameChoiceOptions(s *State, t *Turn, st *Step) []int64 {
+	options := make([]int64, 0, len(st.Options))
+	for _, id := range st.Options {
+		if s.Game(id) != nil {
+			options = append(options, id)
+		}
+	}
+	if len(options) > 0 {
+		return options
+	}
+	// Choices between actual spin results (e.g. «Геральт») may not
+	// substitute a game that didn't fall on the wheel.
+	for _, sp := range s.Spins {
+		if sp.TurnID == t.ID && !sp.Voided && sp.Wheel == WheelGames && slices.Contains(st.Options, sp.Picked().ID) {
+			return options
+		}
+	}
+	spin := *st
+	spin.Kind, spin.Options = StepSpinGame, nil
+	_, sectors, err := e.on(s).wheelFor(t, &spin)
+	if err != nil {
+		return options
+	}
+	for _, sector := range sectors {
+		options = append(options, sector.ID)
+	}
+	return options
+}
+
 // Choose completes a choose_player or choose_game step.
 func (e *Engine) Choose(s *State, actor PlayerID, stepID, choice int64) error {
 	r := e.on(s)
@@ -617,9 +649,14 @@ func (e *Engine) Choose(s *State, actor PlayerID, stepID, choice int64) error {
 		r.finishStep(st)
 		r.stepDone(t, st)
 	case StepChooseGame:
-		if !slices.Contains(st.Options, choice) {
+		if s.Game(choice) == nil {
+			return fmt.Errorf("%w: игры больше нет в пуле", ErrNotAllowed)
+		}
+		options := e.GameChoiceOptions(s, t, st)
+		if !slices.Contains(options, choice) {
 			return fmt.Errorf("%w: этой игры нет среди вариантов", ErrBadInput)
 		}
+		st.Options = options
 		st.Result = choice
 		t.Game = choice
 		r.finishStep(st)
