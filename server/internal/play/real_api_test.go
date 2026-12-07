@@ -142,12 +142,13 @@ func TestConcurrentJudgesCanOnlyDecideReportOnce(t *testing.T) {
 	})
 	close(start)
 	wg.Wait()
-	wantKind := "confirm"
-	if rejectErr == nil {
+	var wantKind string
+	switch {
+	case acceptErr == nil && errors.Is(rejectErr, events.ErrConflict):
+		wantKind = "confirm"
+	case rejectErr == nil && errors.Is(acceptErr, events.ErrConflict):
 		wantKind = "reject"
-	}
-	if !(acceptErr == nil && errors.Is(rejectErr, events.ErrConflict) ||
-		rejectErr == nil && errors.Is(acceptErr, events.ErrConflict)) {
+	default:
 		t.Fatalf("accept = %v, reject = %v", acceptErr, rejectErr)
 	}
 	rows, err := f.play.Activity(f.ctx, "lbr", 2)
