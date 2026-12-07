@@ -325,7 +325,7 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
       <Card id="settings-items" className="flex flex-col gap-4">
         <h2 className="font-semibold">Предметы</h2>
         <p className="text-xs text-muted">
-          Вес — относительная частота на колесе. Эффекты и бонусы делят одно колесо. Иконка — ссылка на картинку; без неё показывается эмодзи.
+          Вес — относительная частота на колесе. Эффекты и бонусы делят одно колесо. Ссылка заменяет стандартную иконку предмета.
         </p>
         <div aria-hidden="true" className="hidden gap-3 text-xs font-medium text-muted sm:grid sm:grid-cols-[minmax(12rem,1fr)_minmax(12rem,1fr)_5rem]">
           <span>Вкл · Предмет</span><span>Иконка</span><span>Вес</span>
@@ -420,15 +420,15 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
 }
 
 /**
- * Warns when an item picture link does not load (on the board the item shows
- * its emoji then). It reads what the row's preview found out (lib/brokenImages),
+ * Warns when an item picture link does not load (the item shows its default
+ * icon then). It reads what the row's preview found out (lib/brokenImages),
  * so the picture is asked for once; the preview tries a link only after the
  * judge leaves the field, never a half-typed one.
  */
 function IconLinkStatus({ url }: { url: string }) {
   const isBroken = useBrokenImages()
   if (!isPictureLink(url) || !isBroken(url)) return null
-  return <p className="ml-6 text-xs text-danger">Картинка не загрузилась — на доске будет эмодзи.</p>
+  return <p className="ml-6 text-xs text-danger">Картинка не загрузилась — показывается стандартная иконка.</p>
 }
 
 /** The invite link with copy and replace buttons. */
