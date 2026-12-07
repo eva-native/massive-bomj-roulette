@@ -170,10 +170,13 @@ describe('item pictures in the settings', () => {
     return { user, field }
   }
 
-  it('loads nothing while the judge types, and checks the link once they leave the field', async () => {
+  it('keeps the bundled picture while the judge types, and checks the link once they leave the field', async () => {
     const { user, field } = await openSettings()
+    const bundled = document.querySelector('img[src$="/opaaa.webp"]')
+    expect(bundled).toBeInTheDocument()
     await user.type(field, gone)
-    expect(document.querySelector('img')).toBeNull() // no request for "h", "ht", "htt"…
+    expect(bundled).toBeInTheDocument()
+    expect(pictures(gone)).toHaveLength(0)
 
     await user.tab()
     const [preview] = pictures(gone)

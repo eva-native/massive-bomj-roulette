@@ -2,6 +2,7 @@ import type { EventSettings, Game, PlayerView, SpinResult } from '@/api/types.ge
 import { useActivity } from '@/api/play'
 import { ActivityTime } from '@/components/ActivityTime'
 import { Button } from '@/components/Button'
+import { ItemIcon } from '@/components/ItemIcon'
 import { ErrorText } from '@/components/ui'
 import { wheelNames, wheelSeconds } from '@/lib/wheel'
 import { FlatWheel } from './FlatWheel'
@@ -53,8 +54,9 @@ export function TurnWheel({ slug, settings, view, active, games, roll, pending, 
             const odds = weight > 0 ? sector.weight / weight * 100 : 0
             const probability = odds > 0 && odds < .05 ? '<0,1%' : `${odds.toLocaleString('ru', { maximumFractionDigits: 1 })}%`
             const rating = kind === 'games' ? ratings.get(sector.label) : undefined
-            return <li key={index} className="flex items-center justify-between gap-2 px-4 py-2.5">
-              <span className="min-w-0 truncate font-medium" title={sector.label}>{sector.label}</span>
+            return <li key={index} className="flex items-center gap-2 px-4 py-2.5">
+              {sector.defId && <ItemIcon defId={sector.defId} kind={sector.kind} icons={settings.icons} size="sm" />}
+              <span className="min-w-0 flex-1 truncate font-medium" title={sector.label}>{sector.label}</span>
               <span className="flex shrink-0 items-center gap-2 font-mono">
                 {rating !== undefined && <span className="accent-warn">★ {(rating / 10).toFixed(1)}</span>}
                 <span className="text-dim">{probability}</span>

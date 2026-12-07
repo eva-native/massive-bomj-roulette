@@ -1,8 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import type { Sector } from '@/api/types.gen'
-import { forgetBroken, isPictureLink, markBroken, useBrokenImages } from '@/lib/brokenImages'
+import { forgetBroken, markBroken, useBrokenImages } from '@/lib/brokenImages'
 import { cn } from '@/lib/cn'
-import { itemEmoji, kindEmoji } from '@/lib/items'
+import { itemEmoji, itemPicture, kindEmoji } from '@/lib/items'
 import { plural } from '@/lib/plural'
 import { angleOf, chance, ICON_RADIUS, LABEL_OUTER, labelColor, labelPlan, sectorAt, slices, WHEEL_R as R, WHEEL_SIZE as SIZE, type LabelPlan, type Slice } from '@/lib/wheel'
 import { ItemIcon } from './ItemIcon'
@@ -142,9 +142,8 @@ export function Wheel({
 
 /**
  * What each sector shows (see labelPlan): a label running from the rim
- * towards the hub, the item's icon near the rim, or nothing. An icon picture
- * that fails to load falls back to the item's emoji, as everywhere on the
- * page (lib/brokenImages).
+ * towards the hub, the item's icon near the rim, or nothing. Icons use the
+ * same custom picture, bundled picture and emoji fallbacks as ItemIcon.
  */
 function SectorMarks({ parts, plan, icons }: { parts: Slice[]; plan: LabelPlan; icons?: Record<string, string> }) {
   const isBroken = useBrokenImages()
@@ -174,8 +173,8 @@ function SectorMarks({ parts, plan, icons }: { parts: Slice[]; plan: LabelPlan; 
       )
     }
     const [x, y] = point(mid, ICON_RADIUS)
-    const url = icons?.[p.sector.defId]
-    if (isPictureLink(url) && !isBroken(url)) {
+    const url = itemPicture(p.sector.defId, icons?.[p.sector.defId], isBroken)
+    if (url) {
       const s = plan.icon
       return (
         <image

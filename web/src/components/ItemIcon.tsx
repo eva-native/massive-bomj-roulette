@@ -1,12 +1,10 @@
-import { forgetBroken, isPictureLink, markBroken, useBrokenImages } from '@/lib/brokenImages'
+import { forgetBroken, markBroken, useBrokenImages } from '@/lib/brokenImages'
 import { cn } from '@/lib/cn'
-import { itemEmoji, kindEmoji } from '@/lib/items'
+import { itemEmoji, itemPicture, kindEmoji } from '@/lib/items'
 
 /**
- * An item's picture from the event settings, or its default emoji. A picture
- * that fails to load (a dead link) falls back to the emoji too, instead of a
- * broken-image box; the page remembers it (lib/brokenImages), so other icons
- * with the same link do not ask for it again.
+ * The judge's picture, the bundled picture, or an emoji. The page remembers
+ * failed URLs (lib/brokenImages), so other icons do not request them again.
  */
 export function ItemIcon({
   defId,
@@ -21,8 +19,8 @@ export function ItemIcon({
 }) {
   const isBroken = useBrokenImages()
   const box = size === 'sm' ? 'size-5 text-base' : 'size-8 text-2xl'
-  const url = icons?.[defId]
-  if (isPictureLink(url) && !isBroken(url)) {
+  const url = itemPicture(defId, icons?.[defId], isBroken)
+  if (url) {
     return (
       <img
         // A new element per link: a late error of the previous picture cannot mark this one.

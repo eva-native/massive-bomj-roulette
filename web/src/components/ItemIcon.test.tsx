@@ -6,13 +6,17 @@ import { ItemIcon } from './ItemIcon'
 const a = 'https://example.com/a.png'
 const b = 'https://example.com/b.png'
 const icon = (url: string) => <ItemIcon defId="opaaa" kind="effect" icons={{ opaaa: url }} />
+const bundledSalary = expect.stringMatching(/\/opaaa\.webp$/)
 
 describe('ItemIcon', () => {
-  it("shows the judge's picture, and the item's emoji when the picture does not load", () => {
+  it("shows the judge's picture, then the bundled picture, then the emoji on load errors", () => {
     const { container } = render(icon(a))
     const picture = container.querySelector('img')!
     expect(picture).toHaveAttribute('src', a)
     fireEvent.error(picture)
+    const bundled = container.querySelector('img')!
+    expect(bundled).toHaveAttribute('src', bundledSalary)
+    fireEvent.error(bundled)
     expect(container.querySelector('img')).toBeNull()
     expect(screen.getByText('🎉')).toBeInTheDocument()
   })
@@ -21,7 +25,7 @@ describe('ItemIcon', () => {
     const first = render(icon(a))
     fireEvent.error(first.container.querySelector('img')!)
     const second = render(icon(a)) // another board, the items tab…
-    expect(second.container.querySelector('img')).toBeNull()
+    expect(second.container.querySelector('img')).toHaveAttribute('src', bundledSalary)
   })
 
   it('remembers every dead link, so a wheel ticker going A, B, A does not flash a broken picture', () => {
@@ -30,7 +34,7 @@ describe('ItemIcon', () => {
     rerender(icon(b))
     fireEvent.error(container.querySelector('img')!)
     rerender(icon(a))
-    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('img')).toHaveAttribute('src', bundledSalary)
   })
 
   it("does not let a late error of the previous picture mark the new one", () => {
@@ -43,13 +47,21 @@ describe('ItemIcon', () => {
 
   it('loads only full links, never a half-typed one', () => {
     const { container } = render(icon('htt'))
-    expect(container.querySelector('img')).toBeNull()
-    expect(screen.getByText('🎉')).toBeInTheDocument()
+    expect(container.querySelector('img')).toHaveAttribute('src', bundledSalary)
   })
 
-  it('uses the emoji without a picture', () => {
-    render(<ItemIcon defId="opaaa" kind="effect" />)
-    expect(screen.getByText('🎉')).toBeInTheDocument()
+  it.each([
+    ['opaaa', 'effect'],
+    ['parachute', 'bonus'],
+    ['scary', 'drop'],
+  ])('uses the bundled picture for %s without an override', (defId, kind) => {
+    const { container } = render(<ItemIcon defId={defId} kind={kind} />)
+    expect(container.querySelector('img')).toHaveAttribute('src', expect.stringMatching(`/${defId}\\.webp$`))
+  })
+
+  it('uses the emoji for items without a bundled picture', () => {
+    render(<ItemIcon defId="jester" kind="effect" />)
+    expect(screen.getByText('🃏')).toBeInTheDocument()
   })
 })
 
