@@ -13,7 +13,6 @@ it('repeats a committed grant with the same UUID after a lost response and reloa
   backend.addEvent('lbr', 'ЛБР', judge)
   await backend.fetch('/api/events/lbr/join', { method: 'POST' })
   backend.on('GET', /\/queue$/, () => [])
-  backend.on('GET', /\/activity\?/, () => [])
   const committed = new Map<string, GrantItemRequest>()
   const requests: GrantItemRequest[] = []
   backend.on('POST', /\/grants$/, (body) => {

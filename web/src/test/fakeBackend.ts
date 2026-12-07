@@ -168,6 +168,7 @@ export function fakeBackend(opts: { config?: AppConfig; me?: Me | null; items?: 
         return json(201, movie)
       }
       if (sub === 'activity' && id === 'stats') return json(200, { date: '2026-12-06', timeZone: 'Europe/Moscow', count: 0 })
+      if (sub === 'activity' && !id && method === 'GET') return json(200, [])
       if (sub === 'leaderboard') {
         const rows: LeaderboardRow[] = ev.detail.members
           .filter((m) => m.isParticipant)
