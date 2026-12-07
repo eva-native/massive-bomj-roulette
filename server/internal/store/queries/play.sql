@@ -12,17 +12,34 @@ ON CONFLICT (event_id) DO UPDATE
 SET state = EXCLUDED.state, version = event_states.version + 1, updated_at = now();
 
 -- name: AddActivity :one
-INSERT INTO activity (event_id, actor_id, kind, message, payload)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO activity (event_id, actor_id, kind, message, payload, target_user_id, outcome, points_delta)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
 
 -- name: ListActivity :many
 SELECT a.*, coalesce(u.name, '') AS actor_name
 FROM activity a
 LEFT JOIN users u ON u.id = a.actor_id
-WHERE a.event_id = $1
+WHERE a.event_id = $1 AND (sqlc.narg(before_id)::bigint IS NULL OR a.id < sqlc.narg(before_id)::bigint)
 ORDER BY a.id DESC
 LIMIT $2;
+
+-- name: CountActivity :one
+SELECT count(*)
+FROM unnest(sqlc.arg(range_starts)::timestamptz[]) WITH ORDINALITY AS day(start_at, idx)
+JOIN activity ON event_id = $1
+  AND created_at >= day.start_at
+  AND created_at < (sqlc.arg(range_ends)::timestamptz[])[day.idx];
+
+-- name: GetGrant :one
+SELECT actor_id, request, response FROM event_grants WHERE event_id = $1 AND request_id = $2;
+
+-- name: SaveGrant :exec
+INSERT INTO event_grants (event_id, request_id, actor_id, request, response)
+VALUES ($1, $2, $3, $4, $5);
+
+-- name: ListGrants :many
+SELECT actor_id, request, response FROM event_grants WHERE event_id = $1 ORDER BY request_id;
 
 -- name: GetUsers :many
 SELECT * FROM users WHERE id = ANY(sqlc.arg(ids)::bigint[]);

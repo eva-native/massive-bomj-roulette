@@ -1,14 +1,21 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useGameMutations, useGames, useItems } from '@/api/events'
 import { useMe } from '@/api/hooks'
 import type { Game, GameInput, Member, SpecialGame } from '@/api/types.gen'
 import { Button } from '@/components/Button'
 import { InlineEdit } from '@/components/InlineEdit'
-import { GameCover } from '@/components/GameCover'
-import { Badge, Card, ErrorText, Field, Input, Loading, Select } from '@/components/ui'
+import { CatalogArt } from '@/components/CatalogArt'
+import { Badge, Card, ErrorText, Field, Input, Loading, Select, Textarea } from '@/components/ui'
 import { useEventContext } from './context'
+import { useGameSubmissionAccess } from './poolAccess'
 
 const emptyGame: GameInput = { title: '', hltbHours: 0, rating: 0, year: new Date().getFullYear(), specialKey: '', coverUrl: '' }
+const lengths = [
+  { label: 'Все' },
+  { label: 'Короткие', interval: '≤8ч' },
+  { label: 'Средние', interval: '9–20ч' },
+  { label: 'Длинные', interval: '>20ч' },
+]
 
 export function GamesTab() {
   const { event } = useEventContext()
@@ -17,39 +24,31 @@ export function GamesTab() {
   const items = useItems(event.slug)
   const { add, update, remove } = useGameMutations(event.slug)
   const [editing, setEditing] = useState<number | null>(null)
+  const [query, setQuery] = useState('')
+  const [length, setLength] = useState(0)
+  const search = query.trim().toLocaleLowerCase('ru')
+  const shown = games.data?.filter((g) => (g.title.toLocaleLowerCase('ru').includes(search) || g.description?.toLocaleLowerCase('ru').includes(search)) &&
+    (length === 0 || length === (g.hltbHours <= 8 ? 1 : g.hltbHours <= 20 ? 2 : 3)))
 
-  const isJudge = event.me?.isJudge ?? false
-  const isMember = Boolean(event.me)
-  const judgeOnly = Boolean(event.settings.judgeGameSubmissions)
-  const deadline = event.settings.gameSubmissionDeadline
-  const [now, setNow] = useState(() => Date.now())
-  const closesAt = deadline ? Date.parse(deadline + 'T00:00:00+02:00') + 86400000 : 0
-  useEffect(() => {
-    if (!closesAt) return
-    let timer: number
-    const schedule = () => {
-      const remaining = closesAt - Date.now()
-      if (remaining <= 0) setNow(Date.now())
-      else timer = window.setTimeout(schedule, Math.min(remaining, 2147483647))
-    }
-    schedule()
-    return () => window.clearTimeout(timer)
-  }, [closesAt])
-  const closed = closesAt > 0 && now >= closesAt
-  const canManage = (g: Game) => isJudge || (!judgeOnly && g.addedBy === me?.id)
-  const canEdit = (g: Game) => event.status === 'active' && canManage(g) && (isJudge || !closed)
+  const { isJudge, judgeOnly, canWrite, canManage, deadline, closed, limit, mine, atLimit } = useGameSubmissionAccess(event, me?.id, games.data)
+  const isMember = isJudge || Boolean(event.me?.isParticipant)
+  const canEdit = (g: Game) => canManage(g) && (isJudge || !closed)
   const specialGames: SpecialGame[] = items.data?.flatMap((it) => it.specialGames) ?? []
-  const limit = event.settings.maxGamesPerMember
-  const mine = games.data?.filter((g) => g.addedBy === me?.id && !g.specialKey).length ?? 0
-
-  const atLimit = !isJudge && limit > 0 && mine >= limit
 
   return (
     <div className="flex flex-col gap-4">
-      {event.status === 'active' && deadline && <p>Приём игр до {deadline.split('-').reverse().join('.')} включительно (UTC+2).{closed && ' Срок истёк.'}</p>}
+      <div className="flat-panel flex flex-wrap items-center justify-between gap-3">
+        <Input type="search" className="text-xs sm:max-w-64" aria-label="Поиск игры" placeholder="Поиск игры..." value={query} onChange={(e) => setQuery(e.target.value)} />
+        <div className="flex flex-wrap gap-1.5">
+          {lengths.map(({ label, interval }, index) => <button key={label} className="filter-pill" type="button" aria-pressed={index === length} onClick={() => setLength(index)}>
+            {label}{interval && <> <span className="font-mono">({interval})</span></>}
+          </button>)}
+        </div>
+      </div>
+      {event.status === 'active' && deadline && <p className="text-sm text-sub">Приём игр до <span className="font-mono">{deadline.split('-').reverse().join('.')}</span> включительно (<span className="font-mono">UTC+2</span>).{closed && ' Срок истёк.'}</p>}
       {event.status === 'active' && judgeOnly && !isJudge && <p>Игры в пул вносит судья от имени участников.</p>}
-      {isMember && (isJudge || (!judgeOnly && !closed)) && event.status === 'active' && (
-        <Card>
+      {canWrite && (isJudge || !closed) && (
+        <Card className="order-last">
           <h2 className="mb-3 font-semibold">Добавить игру</h2>
           {limit > 0 && !isJudge && (
             <p className="mb-3 text-sm text-muted">
@@ -75,10 +74,11 @@ export function GamesTab() {
       <ErrorText error={games.error ?? remove.error} />
       {games.data?.length === 0 && <p className="text-muted">В пуле пока нет игр.</p>}
 
-      <ul className="flex flex-col gap-2">
-        {games.data?.map((g) => (
-          <li key={g.id}>
-            <InlineEdit active={editing === g.id && canEdit(g)} onCancel={() => { if (!update.isPending) setEditing(null) }} className={editing === g.id && canEdit(g) ? 'contents' : 'flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white p-3 dark:border-stone-800 dark:bg-stone-900'}>
+      {!!games.data?.length && !shown?.length && <p className="text-muted">Игры не найдены.</p>}
+      <ul className="catalog-grid">
+        {shown?.map((g) => (
+          <li key={g.id} className={editing === g.id ? 'col-span-full' : undefined}>
+            <InlineEdit active={editing === g.id && canEdit(g)} onCancel={() => { if (!update.isPending) setEditing(null) }} className={editing === g.id && canEdit(g) ? 'contents' : 'surface h-full overflow-hidden rounded-lg'}>
           {editing === g.id && canEdit(g) ? (
               <Card>
                 <GameForm
@@ -94,23 +94,20 @@ export function GamesTab() {
               </Card>
           ) : (
             <>
-              <div className="flex items-center gap-3">
-                <GameCover url={g.coverUrl} title={g.title} />
-                <div className="flex flex-col gap-0.5">
-                <p className="font-medium">
-                  {g.title} {isJudge && g.rating >= 1 && g.rating <= 10 && <Badge tone="amber">Проверьте шкалу рейтинга</Badge>} {g.specialKey && <Badge tone="amber">особая</Badge>}
-                </p>
-                <p className="text-sm text-muted">
-                  {g.hltbHours} ч HLTB · рейтинг {g.rating} · {g.year} · от участника {g.addedByName}
-                </p>
-                </div>
+              <div className="border-b border-base"><CatalogArt cover={g.coverUrl} title={g.title} subtitle={`${g.hltbHours} ч HLTB`} /></div>
+              <div className="space-y-1.5 p-3.5">
+                <header className="flex items-start justify-between gap-2">
+                  <h3 className="text-sm font-bold">{g.title}</h3>
+                  <span className="shrink-0 font-mono text-xs font-semibold accent-warn">★ {(g.rating / 10).toFixed(1)}</span>
+                </header>
+                <p className="font-mono text-[11px] text-sub"><span title="Базовые очки">База: +{g.basePoints}</span> · {g.hltbHours} ч HLTB</p>
+                <p className="text-xs text-dim"><span className="font-mono">{g.year}</span> · от участника {g.addedByName}</p>
+                {g.description && <p className="whitespace-pre-wrap break-words text-xs text-sub">{g.description}</p>}
+                {isJudge && g.rating >= 1 && g.rating <= 10 && <Badge tone="amber">Проверьте шкалу рейтинга</Badge>}
+                {g.specialKey && <Badge tone="amber">особая</Badge>}
               </div>
-              <div className="flex items-center gap-3">
-                <span className="text-lg font-semibold" title="Базовые очки">
-                  база {g.basePoints}
-                </span>
-                {canManage(g) && event.status === 'active' && (
-                  <>
+              {canManage(g) && (
+                  <div className="flex items-center gap-3 border-t border-base px-3.5">
                     {canEdit(g) && <button data-edit-trigger type="button" className="min-h-6 py-1 text-sm text-link hover:underline" onClick={() => setEditing(g.id)}>
                       Изменить
                     </button>}
@@ -123,9 +120,8 @@ export function GamesTab() {
                     >
                       Удалить
                     </button>
-                  </>
+                  </div>
                 )}
-              </div>
             </>
           )}
             </InlineEdit>
@@ -166,14 +162,20 @@ function GameForm({
     year: initial.year,
     specialKey: initial.specialKey,
     coverUrl: initial.coverUrl,
+    description: initial.description,
   })
+  const [originalDescription] = useState(() => initial.description?.trim() || null)
   const set = <K extends keyof GameInput>(key: K, value: GameInput[K]) => setForm((f) => ({ ...f, [key]: value }))
   const num = (v: string) => (v === '' ? 0 : Number(v))
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (disabled || pending) return
-    onSubmit({ ...form, submittedBy: participants && !form.specialKey ? form.submittedBy : undefined, title: form.title.trim() }, () => setForm({ ...emptyGame }))
+    const description = form.description?.trim() || null
+    onSubmit({
+      ...form, submittedBy: participants && !form.specialKey ? form.submittedBy : undefined,
+      title: form.title.trim(), description: description === originalDescription ? undefined : description,
+    }, () => setForm({ ...emptyGame }))
   }
 
   return (
@@ -182,11 +184,14 @@ function GameForm({
         {participants && !form.specialKey && <Field label="От какого участника" className="col-span-full">
           <Select required value={form.submittedBy ?? ''} onChange={(e) => set('submittedBy', Number(e.target.value) || undefined)}>
             <option value="">Выберите участника</option>
-            {participants.map((m) => <option key={m.userId} value={m.userId}>{m.name}</option>)}
+            {participants.map((m) => <option key={m.userId} value={m.userId}>{m.displayName ?? m.name}</option>)}
           </Select>
         </Field>}
         <Field label="Название" className="col-span-2 sm:col-span-4">
           <Input value={form.title} maxLength={200} onChange={(e) => set('title', e.target.value)} />
+        </Field>
+        <Field label="Описание игры" hint="Необязательно, до 1000 символов" className="col-span-2 sm:col-span-4">
+          <Textarea rows={2} maxLength={1000} value={form.description ?? ''} onChange={(e) => set('description', e.target.value)} />
         </Field>
         <Field label="Часы HLTB">
           <Input type="number" min={0} max={999} value={form.hltbHours} onChange={(e) => set('hltbHours', num(e.target.value))} />

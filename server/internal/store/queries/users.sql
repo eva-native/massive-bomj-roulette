@@ -7,3 +7,11 @@ RETURNING *;
 
 -- name: GetUser :one
 SELECT * FROM users WHERE id = $1;
+
+-- name: GetPreferences :one
+SELECT preferences FROM users WHERE id = $1;
+
+-- name: PatchPreferences :one
+UPDATE users SET preferences = preferences || sqlc.arg(patch)::jsonb
+WHERE id = $1
+RETURNING preferences;

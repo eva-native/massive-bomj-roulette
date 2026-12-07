@@ -5,38 +5,37 @@ import { InlineEdit } from '@/components/InlineEdit'
 import { Button } from '@/components/Button'
 import { DurationInput } from '@/components/DurationInput'
 import { ReviewCounter } from '@/components/Review'
-import { ErrorText, Input, Textarea } from '@/components/ui'
+import { ErrorText, Textarea } from '@/components/ui'
 import { hmsToHours, hoursToHMS, type HMS } from '@/lib/hours'
 import { reviewTooLong } from '@/lib/review'
 
 /** A judge's controls for a player's turn: take back the last step. */
-export function UndoStep({ slug, playerId, turn }: { slug: string; playerId: number; turn: TurnView }) {
+export function UndoStep({ slug, playerId, turn, disabled }: { slug: string; playerId: number; turn: TurnView; disabled?: boolean }) {
   const undo = useUndoStep(slug)
   const done = turn.steps.some((s) => s.done)
   return (
-    <div className="flex flex-col gap-1 border-t border-stone-200 pt-3 dark:border-stone-800">
-      <p className="text-sm font-medium">Действия судьи</p>
+    <div className="surface flex flex-wrap items-center justify-between gap-2 rounded-lg px-4 py-3">
+      <p className="text-xs font-semibold uppercase tracking-wider text-sub">Действия судьи</p>
       <Button
         variant="secondary"
-        className="self-start"
-        disabled={!done || undo.isPending}
+        className="text-xs"
+        disabled={disabled || !done || undo.isPending}
         onClick={() => {
           if (confirm('Отменить последний шаг игрока? Выпавшее на этой крутке тоже отменится.')) undo.mutate(playerId)
         }}
       >
-        Судья: отменить последний шаг
+        Отменить последний шаг
       </Button>
       <ErrorText error={undo.error} />
     </div>
   )
 }
 
-/** A judge's inline form to correct the time, proof and review of a finished game. */
+/** A judge's inline form to correct the time and review of a finished game. */
 export function EditPlaythrough({ slug, pt }: { slug: string; pt: PlaythroughView }) {
   const edit = useEditPlaythrough(slug)
   const [open, setOpen] = useState(false)
   const [time, setTime] = useState<HMS>(() => hoursToHMS(pt.hours))
-  const [proof, setProof] = useState(pt.proof)
   const [review, setReview] = useState(pt.review)
   const hours = hmsToHours(time)
 
@@ -52,13 +51,12 @@ export function EditPlaythrough({ slug, pt }: { slug: string; pt: PlaythroughVie
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (edit.isPending || hours === null) return
-    edit.mutate({ id: pt.id, hours, proof, review }, { onSuccess: () => setOpen(false) })
+    edit.mutate({ id: pt.id, hours, review }, { onSuccess: () => setOpen(false) })
   }
   return (
     <InlineEdit active onCancel={() => { if (!edit.isPending) setOpen(false) }}>
       <form onSubmit={submit} className="flex w-full flex-col gap-2">
         <DurationInput disabled={edit.isPending} label="Время" value={time} onChange={setTime} />
-        <Input disabled={edit.isPending} aria-label="Ссылка" type="url" value={proof} onChange={(e) => setProof(e.target.value)} />
         <Textarea disabled={edit.isPending} aria-label="Обзор" value={review} onChange={(e) => setReview(e.target.value)} />
         <ReviewCounter text={review} />
         <div className="flex gap-2">

@@ -147,7 +147,7 @@ type Roller interface {
 }
 
 // ItemRolledListener runs when the same player rolls another item while this
-// one is waiting for its game or still active («Голосование за Путина»).
+// one is waiting for its game or still active («Подарок судьбы»).
 type ItemRolledListener interface {
 	OnItemRolled(c *Ctx, rolled *RolledItem, self *Self)
 }
@@ -268,7 +268,8 @@ func (c *Catalog) All() []*Def { return c.order }
 // 3: speed points never go below zero.
 // 4: selected item wheels, matching-title rerolls, shared scores and inventory awards.
 // 5: rewinds release alphabet filters and replacement spins honor forced choices.
-const engineRules = 5
+// 8: recover empty game choices narrowed by Alphabet.
+const engineRules = 8
 
 // Fingerprint identifies this version of the rules: the engine's rules, item
 // texts, flags, fields, parameters and the mechanics' type and settings. It

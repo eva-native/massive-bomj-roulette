@@ -23,6 +23,13 @@ afterEach(() => {
 const wait = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)))
 
 describe('ticker', () => {
+  it('lands on the server-selected sector after a visual shuffle', () => {
+    const order = [2, 0, 3, 1]
+    render(<Wheel sectors={sectors} target={0} order={order} ticker={false} />)
+    const rotation = parseFloat(screen.getByTestId('wheel-rotor').style.getPropertyValue('--wheel-to'))
+    const pointed = Math.floor(((360 - rotation % 360) % 360) / 90)
+    expect(order[pointed]).toBe(0)
+  })
   it('shows the sector passing under the pointer while it turns, and clears it at the stop', async () => {
     rotorAt(100) // the top shows 260°: Portal is 270–360, Hades 180–270
     render(<Wheel sectors={sectors} target={1} />)
@@ -77,7 +84,7 @@ describe('sector marks', () => {
   it('shows item icons on a small wheel of 37 items, with the list under it', () => {
     drawnAt(320)
     render(<Wheel sectors={effects} target={null} />)
-    expect(rotorText()).toContain('🎉') // ОПАААА's emoji
+    expect(screen.getByTestId('wheel-rotor').querySelector('image')).toHaveAttribute('href', expect.stringMatching(/\/opaaa\.webp$/))
     expect(rotorText()).not.toContain('Эффект номер 0')
     expect(screen.getByText('Что на колесе (37)')).toBeInTheDocument()
   })
@@ -98,12 +105,17 @@ describe('sector marks', () => {
     expect(label('Hades').getAttribute('transform')).toMatch(/^rotate\(315 /)
   })
 
-  it('falls back to the emoji when an icon picture does not load', () => {
+  it('falls back from a custom picture to the bundled picture, then to the emoji', () => {
     drawnAt(320)
-    render(<Wheel sectors={effects} target={null} icons={{ opaaa: 'https://example.com/gone.png' }} />)
-    const picture = screen.getByTestId('wheel-rotor').querySelector('image')!
-    expect(rotorText()).not.toContain('🎉')
-    fireEvent.error(picture)
+    const gone = 'https://example.com/gone.png'
+    render(<Wheel sectors={effects} target={null} icons={{ opaaa: gone }} />)
+    const rotor = screen.getByTestId('wheel-rotor')
+    const custom = rotor.querySelector('image')!
+    expect(custom).toHaveAttribute('href', gone)
+    fireEvent.error(custom)
+    const bundled = rotor.querySelector('image')!
+    expect(bundled).toHaveAttribute('href', expect.stringMatching(/\/opaaa\.webp$/))
+    fireEvent.error(bundled)
     expect(rotorText()).toContain('🎉')
   })
 })

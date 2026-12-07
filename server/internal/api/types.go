@@ -2,6 +2,8 @@
 // tygo generates web/src/api/types.gen.ts from this package.
 package api
 
+import "encoding/json"
+
 // ErrorResponse is the body of every non-2xx JSON response.
 type ErrorResponse struct {
 	Error string `json:"error"`
@@ -25,6 +27,20 @@ type DevLoginRequest struct {
 	Name string `json:"name"`
 }
 
+type Preferences struct {
+	Theme      string `json:"theme"`
+	Compact    bool   `json:"compact"`
+	JudgeBadge bool   `json:"judgeBadge"`
+	TimerHint  bool   `json:"timerHint"`
+}
+
+type PreferencesPatch struct {
+	Theme      *string `json:"theme,omitempty"`
+	Compact    *bool   `json:"compact,omitempty"`
+	JudgeBadge *bool   `json:"judgeBadge,omitempty"`
+	TimerHint  *bool   `json:"timerHint,omitempty"`
+}
+
 // --- events -------------------------------------------------------------------
 
 // EventSummary is one row of the events list.
@@ -44,6 +60,8 @@ type CreateEventRequest struct {
 
 // EventSettings are the rule parameters of an event.
 type EventSettings struct {
+	// JournalTimeZone is the IANA zone for calendar days in the event feed.
+	JournalTimeZone string `json:"journalTimeZone,omitempty"`
 	// Spins of the effects-and-bonuses wheel at the start of the event.
 	StartSpins int `json:"startSpins"`
 	// Spins after a completed game by its HLTB hours; the last row with
@@ -79,17 +97,20 @@ type EventSettings struct {
 	Icons map[string]string `json:"icons"`
 }
 
+const DefaultJournalTimeZone = "Europe/Moscow"
+
 type SpinsRow struct {
 	MinHours int `json:"minHours"`
 	Spins    int `json:"spins"`
 }
 
 type Member struct {
-	UserID        int64  `json:"userId"`
-	Name          string `json:"name"`
-	AvatarURL     string `json:"avatarUrl"`
-	IsParticipant bool   `json:"isParticipant"`
-	IsJudge       bool   `json:"isJudge"`
+	UserID        int64   `json:"userId"`
+	Name          string  `json:"name"`
+	AvatarURL     string  `json:"avatarUrl"`
+	IsParticipant bool    `json:"isParticipant"`
+	IsJudge       bool    `json:"isJudge"`
+	DisplayName   *string `json:"displayName" tstype:"string | null,required"`
 }
 
 // Membership is the current user's roles in an event.
@@ -121,6 +142,10 @@ type UpdateMemberRequest struct {
 	IsJudge       *bool `json:"isJudge,omitempty"`
 }
 
+type UpdateMemberProfileRequest struct {
+	DisplayName json.RawMessage `json:"displayName" tstype:"string | null,required"`
+}
+
 // ItemDef is an item of the catalog with the event's settings.
 type ItemDef struct {
 	ID            string        `json:"id"`
@@ -130,6 +155,7 @@ type ItemDef struct {
 	DefaultWeight int           `json:"defaultWeight"`
 	Weight        int           `json:"weight"`
 	Enabled       bool          `json:"enabled"`
+	Grantable     bool          `json:"grantable"`
 	SpecialGames  []SpecialGame `json:"specialGames"`
 	Params        []ItemParam   `json:"params"`
 }
@@ -161,31 +187,37 @@ type GameInput struct {
 	CoverURL string `json:"coverUrl"`
 	// SpecialKey marks a game provided by an item; judges only. Empty for
 	// regular games.
-	SpecialKey string `json:"specialKey"`
+	SpecialKey  string          `json:"specialKey"`
+	Description json.RawMessage `json:"description,omitempty" tstype:"string | null"`
 }
 
 type Game struct {
-	ID          int64  `json:"id"`
-	Title       string `json:"title"`
-	HLTBHours   int    `json:"hltbHours"`
-	Rating      int    `json:"rating"`
-	Year        int    `json:"year"`
-	SpecialKey  string `json:"specialKey"`
-	BasePoints  int    `json:"basePoints"`
-	AddedBy     int64  `json:"addedBy"`
-	AddedByName string `json:"addedByName"`
-	CoverURL    string `json:"coverUrl"`
+	ID          int64   `json:"id"`
+	Title       string  `json:"title"`
+	HLTBHours   int     `json:"hltbHours"`
+	Rating      int     `json:"rating"`
+	Year        int     `json:"year"`
+	SpecialKey  string  `json:"specialKey"`
+	BasePoints  int     `json:"basePoints"`
+	AddedBy     int64   `json:"addedBy"`
+	AddedByName string  `json:"addedByName"`
+	CoverURL    string  `json:"coverUrl"`
+	Description *string `json:"description" tstype:"string | null,required"`
 }
 
 type MovieInput struct {
-	Title string `json:"title"`
+	Title  string          `json:"title"`
+	Year   json.RawMessage `json:"year,omitempty" tstype:"number | null"`
+	Rating json.RawMessage `json:"rating,omitempty" tstype:"number | null"`
 }
 
 type Movie struct {
-	ID          int64  `json:"id"`
-	Title       string `json:"title"`
-	AddedBy     int64  `json:"addedBy"`
-	AddedByName string `json:"addedByName"`
+	ID          int64    `json:"id"`
+	Title       string   `json:"title"`
+	AddedBy     int64    `json:"addedBy"`
+	AddedByName string   `json:"addedByName"`
+	Year        *int32   `json:"year" tstype:"number | null,required"`
+	Rating      *float64 `json:"rating" tstype:"number | null,required"`
 }
 
 // --- play ---------------------------------------------------------------------
@@ -233,7 +265,7 @@ type StepView struct {
 	ID   int64  `json:"id"`
 	Kind string `json:"kind"` // spin_items | spin_drop | choose_player | choose_item | spin_game | choose_game | spin_movie | play
 	Done bool   `json:"done"`
-	// Result is a short label of what happened ("ОПАААА", a game title…).
+	// Result is a short label of what happened ("Зарплата", a game title…).
 	Result string `json:"result"`
 	// AddedBy names the item that added the step, if any.
 	AddedBy string `json:"addedBy"`
@@ -261,26 +293,35 @@ type Sector struct {
 }
 
 type PlaythroughView struct {
-	ID           int64   `json:"id"`
-	GameID       int64   `json:"gameId"`
-	Game         string  `json:"game"`
-	HLTBHours    int     `json:"hltbHours"`
-	BasePoints   int     `json:"basePoints"`
-	CoverURL     string  `json:"coverUrl"`
-	Outcome      string  `json:"outcome"` // "" | "completed" | "dropped" | "tech"
-	Hours        float64 `json:"hours"`
-	Proof        string  `json:"proof"`
-	Review       string  `json:"review"`
-	Confirmed    bool    `json:"confirmed"`
-	Rejected     bool    `json:"rejected,omitempty"`
-	RejectReason string  `json:"rejectReason,omitempty"`
-	Points       int     `json:"points"`
+	ID           int64          `json:"id"`
+	GameID       int64          `json:"gameId"`
+	Game         string         `json:"game"`
+	HLTBHours    int            `json:"hltbHours"`
+	BasePoints   int            `json:"basePoints"`
+	CoverURL     string         `json:"coverUrl"`
+	Outcome      string         `json:"outcome"` // "" | "completed" | "dropped" | "tech"
+	Hours        float64        `json:"hours"`
+	Review       string         `json:"review"`
+	Rating       *int           `json:"rating" tstype:"number | null,required"`
+	Effects      []ReportEffect `json:"effects" tstype:"ReportEffect[] | null,required"`
+	Confirmed    bool           `json:"confirmed"`
+	Rejected     bool           `json:"rejected,omitempty"`
+	RejectReason string         `json:"rejectReason,omitempty"`
+	Points       int            `json:"points"`
 	// TimerMs is the time the player saved with the timer; set in the
 	// judge's queue to compare with the hours.
 	TimerMs int64 `json:"timerMs"`
 	// Preview is set for the player while they play this game, for the
 	// outcome form.
 	Preview *OutcomePreview `json:"preview,omitempty"`
+}
+
+type ReportEffect struct {
+	ItemID  int64  `json:"itemId"`
+	DefID   string `json:"defId"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Blocked bool   `json:"blocked"`
 }
 
 // OutcomePreview is how the player's total would change with each outcome
@@ -351,8 +392,8 @@ type ChooseRequest struct {
 type FinishRequest struct {
 	Outcome string  `json:"outcome"` // "completed" | "dropped" | "tech"
 	Hours   float64 `json:"hours"`
-	Proof   string  `json:"proof"`
 	Review  string  `json:"review"`
+	Rating  *int    `json:"rating,omitempty"`
 }
 
 // PlayTime is the time a player saved for the game they are playing now:
@@ -382,7 +423,6 @@ const MaxReview = 10000
 
 type EditPlaythroughRequest struct {
 	Hours  float64 `json:"hours"`
-	Proof  string  `json:"proof"`
 	Review string  `json:"review"`
 }
 
@@ -395,12 +435,35 @@ type ConfirmRequest struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+const MaxPointsOverride = 1000
+
+type ConfirmPlaythroughRequest struct {
+	Accept         bool   `json:"accept"`
+	Reason         string `json:"reason,omitempty"`
+	PointsOverride *int   `json:"pointsOverride,omitempty"`
+	Revision       *int64 `json:"revision,omitempty"`
+}
+
+type GrantItemRequest struct {
+	RequestID    string `json:"requestId"`
+	TargetUserID int64  `json:"targetUserId"`
+	DefID        string `json:"defId"`
+	Reason       string `json:"reason"`
+}
+
+type GrantItemResponse struct {
+	Item       ItemView `json:"item"`
+	ActivityID int64    `json:"activityId"`
+}
+
 // LeaderboardRow is one player's standing.
 type LeaderboardRow struct {
-	Player    PlayerRef `json:"player"`
-	Points    int       `json:"points"`
-	Completed int       `json:"completed"`
-	Dropped   int       `json:"dropped"`
+	Player        PlayerRef `json:"player"`
+	Points        int       `json:"points"`
+	Completed     int       `json:"completed"`
+	Dropped       int       `json:"dropped"`
+	AverageRating *float64  `json:"averageRating" tstype:"number | null,required"`
+	RatingCount   int       `json:"ratingCount"`
 	// Playing is the title of the current game, if any.
 	Playing string `json:"playing"`
 }
@@ -414,18 +477,41 @@ type QueueEntry struct {
 	// For playthroughs.
 	Playthrough *PlaythroughView `json:"playthrough" tstype:"PlaythroughView | null,required"`
 	// For items.
-	Item *ItemView `json:"item" tstype:"ItemView | null,required"`
-	Game string    `json:"game"`
+	Item         *ItemView     `json:"item" tstype:"ItemView | null,required"`
+	Game         string        `json:"game"`
+	ScorePreview *ScorePreview `json:"scorePreview,omitempty"`
+	Revision     *int64        `json:"revision,omitempty"`
+}
+
+type ScorePreview struct {
+	PlaythroughPoints int `json:"playthroughPoints"`
+	PlayerPointsDelta int `json:"playerPointsDelta"`
 }
 
 type ActivityEntry struct {
-	ID        int64  `json:"id"`
-	Kind      string `json:"kind"`
-	Message   string `json:"message"`
-	ActorName string `json:"actorName"`
-	CreatedAt string `json:"createdAt"`
+	ID           int64         `json:"id"`
+	Kind         string        `json:"kind"`
+	Message      string        `json:"message"`
+	ActorName    string        `json:"actorName"`
+	CreatedAt    string        `json:"createdAt"`
+	ActorUserID  *int64        `json:"actorUserId" tstype:"number | null,required"`
+	TargetUserID *int64        `json:"targetUserId" tstype:"number | null,required"`
+	Outcome      *string       `json:"outcome" tstype:"string | null,required"`
+	PointsDelta  *int64        `json:"pointsDelta" tstype:"number | null,required"`
+	PointChanges []PointChange `json:"pointChanges,omitempty"`
 	// Spin is set for spins, so viewers (the OBS overlay) can replay the wheel.
 	Spin *SpinInfo `json:"spin" tstype:"SpinInfo | null,required"`
+}
+
+type PointChange struct {
+	UserID int64 `json:"userId"`
+	Delta  int   `json:"delta"`
+}
+
+type ActivityStats struct {
+	Date     string `json:"date"`
+	TimeZone string `json:"timeZone"`
+	Count    int64  `json:"count"`
 }
 
 // SpinInfo is the snapshot of a spin in the journal.

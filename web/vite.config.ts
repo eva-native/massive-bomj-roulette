@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, searchForWorkspaceRoot } from 'vite'
 
 // The Go server listens on :8080; the dev server proxies API and auth to it.
 const backend = process.env.MBR_BACKEND ?? 'http://localhost:8080'
@@ -31,6 +31,9 @@ export default defineConfig({
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
   server: {
+    fs: {
+      allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../vendor/item-icons', import.meta.url))],
+    },
     proxy: {
       '/api': backend,
       '/auth': backend,

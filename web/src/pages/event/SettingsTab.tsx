@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Navigate, useBlocker } from 'react-router'
-import { inviteLink, useItems, useNewInvite, useUpdateEvent } from '@/api/events'
+import { Link, useBlocker } from 'react-router'
+import { inviteLink, useItems, useNewInvite, useUpdateEvent, useUpdateMemberProfile } from '@/api/events'
 import { exportUrl, useFinishEvent } from '@/api/play'
-import type { EventDetail, ItemDef, SpinsRow } from '@/api/types.gen'
+import { useMe } from '@/api/hooks'
+import { DefaultJournalTimeZone, type EventDetail, type ItemDef, type Member, type SpinsRow } from '@/api/types.gen'
 import { Button } from '@/components/Button'
 import { buttonClass } from '@/components/buttonClass'
 import { ItemIcon } from '@/components/ItemIcon'
@@ -10,6 +11,8 @@ import { Card, ErrorText, Field, Input, Loading, Select } from '@/components/ui'
 import { forgetBroken, isPictureLink, useBrokenImages } from '@/lib/brokenImages'
 import { kindLabels } from '@/lib/items'
 import { DEFAULT_WHEEL_SECONDS } from '@/lib/wheel'
+import { useDisplayPref, useTheme } from '@/lib/displayPrefs'
+import { showNotice } from '@/lib/notice'
 
 /** The server's default for a speed record (game.DefaultRecordPoints). */
 const DEFAULT_RECORD_POINTS = 5
@@ -17,9 +20,60 @@ import { useEventContext } from './context'
 
 export function SettingsTab() {
   const { event } = useEventContext()
+  const { data: me } = useMe()
+  const [theme, setTheme, themeState] = useTheme()
+  const membership = event.members.find((member) => member.userId === me?.id)
+  return <div className="w-full max-w-3xl space-y-6">
+    <Card className="space-y-4 p-5">
+      <h2 className="border-b border-base pb-3 text-sm font-bold uppercase tracking-wider">Профиль и интерфейс</h2>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {membership && event.status === 'active' && <NicknameForm key={`${event.slug}:${membership.userId}`} slug={event.slug} member={membership} />}
+        <div className="space-y-1.5">
+          <div className="text-xs text-sub">Тема оформления</div>
+          <div className="flex gap-2">
+            {([['dark', 'Тёмная'], ['light', 'Светлая']] as const).map(([value, label]) =>
+              <button key={value} type="button" className="surface-2 filter-pill flex-1" disabled={!themeState.ready} aria-pressed={theme === value} onClick={() => setTheme(value)}>{label}</button>)}
+          </div>
+          <ErrorText error={themeState.error} />
+        </div>
+      </div>
+    </Card>
+    <Card className="space-y-4 p-5">
+      <h2 className="border-b border-base pb-3 text-sm font-bold uppercase tracking-wider">Отображение и уведомления</h2>
+      <DisplayOption setting="compact" label="Компактный режим таблиц" hint="Уменьшает вертикальные отступы строк в таблице лидеров" />
+      <DisplayOption setting="judgeBadge" label="Уведомления о новых заявках судьи" hint="Показывать бейдж в шапке при поступлении отчётов" />
+      <DisplayOption setting="timerHint" label="Автоподстановка таймера" hint="Подсказывать перенос времени при остановке сессии" />
+    </Card>
+    {event.me?.isJudge && <JudgeSettings />}
+    <Link to="/" className={buttonClass('secondary')}>К списку ивентов</Link>
+  </div>
+}
+
+function NicknameForm({ slug, member }: { slug: string; member: Member }) {
+  const update = useUpdateMemberProfile(slug)
+  const [draft, setDraft] = useState<string>()
+  const submit = (displayName: string | null) => update.mutate({ displayName }, { onSuccess: () => {
+    setDraft(undefined)
+    if (displayName !== null) showNotice(`Никнейм изменён на ${displayName}`, 'success')
+  } })
+  return <form className="space-y-1.5" onSubmit={(e) => {
+    e.preventDefault()
+    if (draft?.trim() && !update.isPending) submit(draft.trim())
+  }}>
+    <label htmlFor="settings-nickname" className="block text-xs text-sub">Отображаемый никнейм</label>
+    <div className="flex gap-2">
+      <Input id="settings-nickname" maxLength={76} required disabled={update.isPending} value={draft ?? member.displayName ?? member.name} onChange={(e) => setDraft(e.target.value)} className="min-w-0 text-xs" />
+      <Button type="submit" disabled={!draft?.trim() || update.isPending} aria-label="Сохранить никнейм" className="px-3 text-xs">Сохранить</Button>
+    </div>
+    {member.displayName != null && <Button variant="secondary" disabled={update.isPending} onClick={() => submit(null)}>Использовать имя аккаунта</Button>}
+    <ErrorText error={update.error} />
+  </form>
+}
+
+function JudgeSettings() {
+  const { event } = useEventContext()
   const items = useItems(event.slug)
 
-  if (!event.me?.isJudge) return <Navigate to=".." replace />
   if (items.isPending) return <Loading />
   if (items.isError && !items.data) return <ErrorText error={items.error} />
   // The form keeps its own state; it starts from the saved values of this event.
@@ -28,7 +82,7 @@ export function SettingsTab() {
     ['spins', 'Крутки'], ['items', 'Предметы'], ['export', 'Экспорт и завершение'],
   ]
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex w-full max-w-3xl flex-col gap-4">
       <ErrorText error={items.error} />
       <nav aria-label="Разделы настроек" className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
         {sections.filter(([id]) => event.status === 'active' || id === 'export').map(([id, label]) => (
@@ -39,6 +93,17 @@ export function SettingsTab() {
       <EventActions event={event} />
     </div>
   )
+}
+
+function DisplayOption({ setting, label, hint }: { setting: Parameters<typeof useDisplayPref>[0]; label: string; hint: string }) {
+  const [enabled, setEnabled, state] = useDisplayPref(setting)
+  return <div className="border-t border-base pt-3 first-of-type:border-t-0 first-of-type:pt-0">
+    <label className="touch-target flex cursor-pointer items-center justify-between gap-3 text-sm">
+      <span><span className="block font-medium">{label}</span><span className="text-xs text-dim">{hint}</span></span>
+      <input type="checkbox" disabled={!state.ready} checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+    </label>
+    <ErrorText error={state.error} />
+  </div>
 }
 
 /** Export and finishing the event. */
@@ -82,6 +147,7 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
   const [startSpins, setStartSpins] = useState(event.settings.startSpins)
   const [rows, setRows] = useState<SpinsRow[]>(event.settings.spinsByHours)
   const [webhook, setWebhook] = useState(event.settings.webhookUrl ?? '')
+  const [journalTimeZone, setJournalTimeZone] = useState(event.settings.journalTimeZone ?? DefaultJournalTimeZone)
   const [gameWheel, setGameWheel] = useState(event.settings.gameWheelSeconds)
   const [itemWheel, setItemWheel] = useState(event.settings.itemWheelSeconds)
   const [recordPoints, setRecordPoints] = useState(event.settings.recordPoints ?? DEFAULT_RECORD_POINTS)
@@ -105,7 +171,7 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
       items.map((it) => [it.id, { weight: it.weight, enabled: it.enabled, params: Object.fromEntries(it.params.map((p) => [p.name, p.value])) }]),
     ),
   )
-  const snapshot = JSON.stringify({ title, startSpins, rows, webhook, gameWheel, itemWheel, recordPoints, maxGames, judgeSubmissions, deadline, inviteOnly, icons, itemRows })
+  const snapshot = JSON.stringify({ title, startSpins, rows, webhook, journalTimeZone, gameWheel, itemWheel, recordPoints, maxGames, judgeSubmissions, deadline, inviteOnly, icons, itemRows })
   const [savedSnapshot, setSavedSnapshot] = useState(snapshot)
   const [saved, setSaved] = useState(false)
   const dirty = snapshot !== savedSnapshot
@@ -153,6 +219,7 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
           disabled,
           params,
           webhookUrl: webhook,
+          journalTimeZone: journalTimeZone.trim() || DefaultJournalTimeZone,
           gameWheelSeconds: gameWheel,
           itemWheelSeconds: itemWheel,
           recordPoints,
@@ -177,14 +244,17 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
         <Field label="Вебхук Discord" hint="Сюда придут уведомления о крутках и итогах. Видят только судьи.">
           <Input value={webhook} placeholder="https://discord.com/api/webhooks/…" onChange={(e) => setWebhook(e.target.value)} />
         </Field>
+        <Field label="Часовой пояс журнала" hint="Название IANA, например Europe/Moscow. Определяет границы суток в счётчике; срок приёма игр не меняется.">
+          <Input value={journalTimeZone} placeholder={DefaultJournalTimeZone} onChange={(e) => setJournalTimeZone(e.target.value)} />
+        </Field>
       </Card>
 
       <Card id="settings-pool" className="flex flex-col gap-3">
         <h2 className="font-semibold">Пул и вступление</h2>
-        <Field label="Кто добавляет игры">
+        <Field label="Кто управляет играми и фильмами">
           <Select value={judgeSubmissions ? 'judge' : 'participants'} onChange={(e) => setJudgeSubmissions(e.target.value === 'judge')}>
-            <option value="participants">Участники добавляют свои игры</option>
-            <option value="judge">Судья добавляет игры от имени участников</option>
+            <option value="participants">Участники и судья</option>
+            <option value="judge">Только судья (игры — от имени участников)</option>
           </Select>
         </Field>
         <Field label="Последний день приёма игр" hint="Включительно, по калининградскому времени (UTC+2). Без даты срок не ограничен. Судья может добавлять игры после срока.">
@@ -255,7 +325,7 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
       <Card id="settings-items" className="flex flex-col gap-4">
         <h2 className="font-semibold">Предметы</h2>
         <p className="text-xs text-muted">
-          Вес — относительная частота на колесе. Эффекты и бонусы делят одно колесо. Иконка — ссылка на картинку; без неё показывается эмодзи.
+          Вес — относительная частота на колесе. Эффекты и бонусы делят одно колесо. Ссылка заменяет стандартную иконку предмета.
         </p>
         <div aria-hidden="true" className="hidden gap-3 text-xs font-medium text-muted sm:grid sm:grid-cols-[minmax(12rem,1fr)_minmax(12rem,1fr)_5rem]">
           <span>Вкл · Предмет</span><span>Иконка</span><span>Вес</span>
@@ -325,7 +395,7 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
         ))}
       </Card>
 
-      <div className="sticky bottom-2 z-30 flex flex-col gap-2 rounded-xl border border-stone-300 bg-white p-3 shadow-lg dark:border-stone-700 dark:bg-stone-900">
+      <div className="surface sticky bottom-2 z-30 flex flex-col gap-2 rounded-lg p-3">
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={!dirty || !title.trim() || update.isPending}>
             {update.isPending ? 'Сохранение…' : 'Сохранить'}
@@ -350,15 +420,15 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
 }
 
 /**
- * Warns when an item picture link does not load (on the board the item shows
- * its emoji then). It reads what the row's preview found out (lib/brokenImages),
+ * Warns when an item picture link does not load (the item shows its default
+ * icon then). It reads what the row's preview found out (lib/brokenImages),
  * so the picture is asked for once; the preview tries a link only after the
  * judge leaves the field, never a half-typed one.
  */
 function IconLinkStatus({ url }: { url: string }) {
   const isBroken = useBrokenImages()
   if (!isPictureLink(url) || !isBroken(url)) return null
-  return <p className="ml-6 text-xs text-danger">Картинка не загрузилась — на доске будет эмодзи.</p>
+  return <p className="ml-6 text-xs text-danger">Картинка не загрузилась — показывается стандартная иконка.</p>
 }
 
 /** The invite link with copy and replace buttons. */

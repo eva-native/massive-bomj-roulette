@@ -9,13 +9,16 @@ import (
 )
 
 type Activity struct {
-	ID        int64
-	EventID   int64
-	ActorID   *int64
-	Kind      string
-	Message   string
-	Payload   []byte
-	CreatedAt time.Time
+	ID           int64
+	EventID      int64
+	ActorID      *int64
+	Kind         string
+	Message      string
+	Payload      []byte
+	CreatedAt    time.Time
+	TargetUserID *int64
+	Outcome      *string
+	PointsDelta  *int64
 }
 
 type Event struct {
@@ -30,12 +33,21 @@ type Event struct {
 	RulesVersion string
 }
 
+type EventGrant struct {
+	EventID   int64
+	RequestID string
+	ActorID   int64
+	Request   []byte
+	Response  []byte
+}
+
 type EventMember struct {
 	EventID       int64
 	UserID        int64
 	IsParticipant bool
 	IsJudge       bool
 	JoinedAt      time.Time
+	DisplayName   *string
 }
 
 type EventState struct {
@@ -47,25 +59,28 @@ type EventState struct {
 }
 
 type Game struct {
-	ID         int64
-	EventID    int64
-	AddedBy    int64
-	Title      string
-	HltbHours  int32
-	Rating     int32
-	Year       int32
-	SpecialKey *string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
-	CoverUrl   string
+	ID          int64
+	EventID     int64
+	AddedBy     int64
+	Title       string
+	HltbHours   int32
+	Rating      int32
+	Year        int32
+	SpecialKey  *string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	CoverUrl    string
+	Description *string
 }
 
 type Movie struct {
-	ID        int64
-	EventID   int64
-	AddedBy   int64
-	Title     string
-	CreatedAt time.Time
+	ID           int64
+	EventID      int64
+	AddedBy      int64
+	Title        string
+	CreatedAt    time.Time
+	Year         *int32
+	RatingTenths *int32
 }
 
 type PlayTime struct {
@@ -84,10 +99,11 @@ type Session struct {
 }
 
 type User struct {
-	ID        int64
-	DiscordID string
-	Name      string
-	AvatarURL string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID          int64
+	DiscordID   string
+	Name        string
+	AvatarURL   string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	Preferences []byte
 }

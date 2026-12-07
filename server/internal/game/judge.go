@@ -1,9 +1,6 @@
 package game
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 // UndoLastStep lets a judge take back the last thing a player did in their
 // current turn: a spin (with what it produced), a choice, or a finished game
@@ -28,17 +25,18 @@ func (e *Engine) UndoLastStep(s *State, judge, player PlayerID) (*Step, error) {
 	}
 	if last.Kind == StepPlay {
 		pt := s.Playthrough(t.Playthrough)
-		pt.Outcome, pt.Hours, pt.Proof = OutcomeNone, 0, ""
+		pt.Outcome, pt.Hours = OutcomeNone, 0
+		pt.Rating, pt.EffectsSnapshot = nil, nil
 		last.Done, last.DoneSeq = false, 0
 		return last, nil
 	}
 	return last, r.rewindTo(t, last)
 }
 
-// EditPlaythrough lets a judge correct the hours and proof of a finished
+// EditPlaythrough lets a judge correct the hours of a finished
 // game, even a confirmed one. The outcome itself is not changed here: the
 // next turn already depends on it.
-func (e *Engine) EditPlaythrough(s *State, judge PlayerID, playthroughID int64, hours float64, proof string) error {
+func (e *Engine) EditPlaythrough(s *State, judge PlayerID, playthroughID int64, hours float64) error {
 	if err := e.on(s).requireJudge(judge); err != nil {
 		return err
 	}
@@ -49,6 +47,6 @@ func (e *Engine) EditPlaythrough(s *State, judge PlayerID, playthroughID int64, 
 	if err := checkHours(pt.Outcome, hours); err != nil {
 		return err
 	}
-	pt.Hours, pt.Proof = hours, strings.TrimSpace(proof)
+	pt.Hours = hours
 	return nil
 }

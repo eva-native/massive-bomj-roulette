@@ -1,10 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from './client'
-import type { AppConfig, DevLoginRequest, Me } from './types.gen'
+import { eventKeys } from './events'
+import type { AppConfig, DevLoginRequest, Me, Preferences, PreferencesPatch } from './types.gen'
 
 export const queryKeys = {
   config: ['config'] as const,
   me: ['me'] as const,
+  preferences: (id: number) => ['preferences', id] as const,
+}
+
+export function usePreferences(id: number | undefined) {
+  return useQuery({
+    queryKey: queryKeys.preferences(id ?? 0),
+    queryFn: () => api<Preferences>('/api/me/preferences'),
+    enabled: id !== undefined,
+  })
+}
+
+export function usePatchPreferences(id: number | undefined) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (req: PreferencesPatch) => api<Preferences>('/api/me/preferences', { method: 'PATCH', json: req }),
+    onSuccess: () => id === undefined ? undefined : qc.invalidateQueries({ queryKey: queryKeys.preferences(id) }),
+  })
 }
 
 export function useAppConfig() {
@@ -50,6 +68,11 @@ export function useLogout() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => api<void>('/auth/logout', { method: 'POST' }),
-    onSuccess: () => qc.setQueryData(queryKeys.me, null),
+    onSuccess: async () => {
+      await qc.cancelQueries({ queryKey: queryKeys.me, exact: true })
+      qc.setQueryData(queryKeys.me, null)
+      // Event details, lists and player boards carry viewer-specific permissions.
+      void qc.resetQueries({ queryKey: eventKeys.list })
+    },
   })
 }

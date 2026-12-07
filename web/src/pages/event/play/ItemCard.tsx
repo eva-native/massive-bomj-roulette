@@ -1,12 +1,14 @@
 import { useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { useItemInput, useUseItem } from '@/api/play'
-import type { FieldView, ItemView, Member } from '@/api/types.gen'
+import type { FieldView, ItemDef, ItemView, Member } from '@/api/types.gen'
 import { Button } from '@/components/Button'
 import { Folded } from '@/components/Folded'
 import { ItemIcon } from '@/components/ItemIcon'
+import { CatalogArt } from '@/components/CatalogArt'
 import { RuleText } from '@/components/RuleText'
 import { Badge, ErrorText, Input, Select } from '@/components/ui'
 import { cn } from '@/lib/cn'
+import { kindLabels } from '@/lib/items'
 import { blankValue, playerPartFilled } from '@/lib/itemState'
 import { useEventContext } from '../context'
 
@@ -21,6 +23,7 @@ const kindName: Record<string, string> = { effect: 'эффект', bonus: 'бо�
 export function ItemCard({
   slug,
   item,
+  definition,
   members,
   editAs,
   canUse,
@@ -32,6 +35,7 @@ export function ItemCard({
 }: {
   slug: string
   item: ItemView
+  definition?: ItemDef
   members: Member[]
   editAs: 'player' | 'judge' | null
   canUse: boolean
@@ -47,23 +51,27 @@ export function ItemCard({
 }) {
   const use = useUseItem(slug)
   const { event } = useEventContext()
+  const modifier = definition?.params[0]
 
   return (
     // A blocked item keeps its text readable (its rule still matters): a dashed border and the badge mark it, not transparency.
     // One waiting for the player gets the accent border, so it is found without reading every card.
     <article
       className={cn(
-        'rounded-xl border border-stone-200 bg-white p-3 dark:border-stone-800 dark:bg-stone-900',
+        'surface-2 overflow-hidden rounded-md',
         item.blocked && 'border-dashed border-stone-300 dark:border-stone-700',
         waits && 'border-amber-500 dark:border-amber-500',
       )}
     >
+      {compact && <div className="border-b border-base"><CatalogArt title={item.name} subtitle={kindLabels[item.kind]} /></div>}
+      <div className="p-3">
       {waits && <p className="mb-1 text-xs font-semibold text-link">Нужно действие</p>}
       <div className="flex flex-wrap items-center gap-2">
         <ItemIcon defId={item.defId} kind={item.kind} icons={event.settings.icons} />
         <h4 className="font-medium">{item.name}</h4>
-        {count > 1 && <span className="text-sm font-semibold text-muted">×{count}</span>}
+        {count > 1 && <span className="font-mono text-sm font-semibold text-muted">×{count}</span>}
         <Badge tone={kindTone[item.kind]}>{kindName[item.kind] ?? item.kind}</Badge>
+        {modifier && <Badge><span className="font-mono" title={modifier.label}>{modifier.value}{modifier.label.includes('%') && '%'}</span></Badge>}
         {item.status && <Badge>{item.status}</Badge>}
         {item.note && <Badge tone="amber">{item.note}</Badge>}
         {item.blocked && <Badge>заблокирован</Badge>}
@@ -85,13 +93,14 @@ export function ItemCard({
 
       {item.useLabel && canUse && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button variant="secondary" disabled={!item.canUse || use.isPending} onClick={() => use.mutate(item.id)}>
+          <Button variant="secondary" className={compact ? 'w-full text-xs' : undefined} disabled={!item.canUse || use.isPending} onClick={() => use.mutate(item.id)}>
             {item.useLabel}
           </Button>
           {!item.canUse && item.useHint && !hideHint && <span className="text-xs text-muted">{item.useHint}</span>}
         </div>
       )}
       <ErrorText error={use.error} />
+      </div>
     </article>
   )
 }
@@ -221,7 +230,7 @@ function FieldControl({
               .filter((m) => m.isParticipant)
               .map((m) => (
                 <option key={m.userId} value={m.userId}>
-                  {m.name}
+                  {m.displayName ?? m.name}
                 </option>
               ))}
           </Select>
@@ -241,7 +250,7 @@ function FieldControl({
                   checked={list.includes(m.userId)}
                   onChange={(e) => onChange(e.target.checked ? [...list, m.userId] : list.filter((id) => id !== m.userId))}
                 />
-                {m.name}
+                {m.displayName ?? m.name}
               </label>
             ))}
         </fieldset>

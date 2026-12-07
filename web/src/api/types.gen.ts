@@ -32,6 +32,18 @@ export interface Me {
 export interface DevLoginRequest {
   name: string;
 }
+export interface Preferences {
+  theme: string;
+  compact: boolean;
+  judgeBadge: boolean;
+  timerHint: boolean;
+}
+export interface PreferencesPatch {
+  theme?: string;
+  compact?: boolean;
+  judgeBadge?: boolean;
+  timerHint?: boolean;
+}
 /**
  * EventSummary is one row of the events list.
  */
@@ -51,6 +63,10 @@ export interface CreateEventRequest {
  * EventSettings are the rule parameters of an event.
  */
 export interface EventSettings {
+  /**
+   * JournalTimeZone is the IANA zone for calendar days in the event feed.
+   */
+  journalTimeZone?: string;
   /**
    * Spins of the effects-and-bonuses wheel at the start of the event.
    */
@@ -111,6 +127,7 @@ export interface EventSettings {
    */
   icons: { [key: string]: string};
 }
+export const DefaultJournalTimeZone = "Europe/Moscow";
 export interface SpinsRow {
   minHours: number /* int */;
   spins: number /* int */;
@@ -121,6 +138,7 @@ export interface Member {
   avatarUrl: string;
   isParticipant: boolean;
   isJudge: boolean;
+  displayName: string | null;
 }
 /**
  * Membership is the current user's roles in an event.
@@ -155,6 +173,9 @@ export interface UpdateMemberRequest {
   isParticipant?: boolean;
   isJudge?: boolean;
 }
+export interface UpdateMemberProfileRequest {
+  displayName: string | null;
+}
 /**
  * ItemDef is an item of the catalog with the event's settings.
  */
@@ -166,6 +187,7 @@ export interface ItemDef {
   defaultWeight: number /* int */;
   weight: number /* int */;
   enabled: boolean;
+  grantable: boolean;
   specialGames: SpecialGame[];
   params: ItemParam[];
 }
@@ -199,6 +221,7 @@ export interface GameInput {
    * regular games.
    */
   specialKey: string;
+  description?: string | null;
 }
 export interface Game {
   id: number /* int64 */;
@@ -211,15 +234,20 @@ export interface Game {
   addedBy: number /* int64 */;
   addedByName: string;
   coverUrl: string;
+  description: string | null;
 }
 export interface MovieInput {
   title: string;
+  year?: number | null;
+  rating?: number | null;
 }
 export interface Movie {
   id: number /* int64 */;
   title: string;
   addedBy: number /* int64 */;
   addedByName: string;
+  year: number | null;
+  rating: number | null;
 }
 /**
  * PlayerView is everything about one player's game in an event: the current
@@ -276,7 +304,7 @@ export interface StepView {
   kind: string; // spin_items | spin_drop | choose_player | choose_item | spin_game | choose_game | spin_movie | play
   done: boolean;
   /**
-   * Result is a short label of what happened ("ОПАААА", a game title…).
+   * Result is a short label of what happened ("Зарплата", a game title…).
    */
   result: string;
   /**
@@ -317,8 +345,9 @@ export interface PlaythroughView {
   coverUrl: string;
   outcome: string; // "" | "completed" | "dropped" | "tech"
   hours: number /* float64 */;
-  proof: string;
   review: string;
+  rating: number | null;
+  effects: ReportEffect[] | null;
   confirmed: boolean;
   rejected?: boolean;
   rejectReason?: string;
@@ -333,6 +362,13 @@ export interface PlaythroughView {
    * outcome form.
    */
   preview?: OutcomePreview;
+}
+export interface ReportEffect {
+  itemId: number /* int64 */;
+  defId: string;
+  name: string;
+  kind: string;
+  blocked: boolean;
 }
 /**
  * OutcomePreview is how the player's total would change with each outcome
@@ -412,8 +448,8 @@ export interface ChooseRequest {
 export interface FinishRequest {
   outcome: string; // "completed" | "dropped" | "tech"
   hours: number /* float64 */;
-  proof: string;
   review: string;
+  rating?: number /* int */;
 }
 /**
  * PlayTime is the time a player saved for the game they are playing now:
@@ -444,7 +480,6 @@ export interface InputRequest {
 export const MaxReview = 10000;
 export interface EditPlaythroughRequest {
   hours: number /* float64 */;
-  proof: string;
   review: string;
 }
 export interface EditReviewRequest {
@@ -454,6 +489,23 @@ export interface ConfirmRequest {
   accept: boolean;
   reason?: string;
 }
+export const MaxPointsOverride = 1000;
+export interface ConfirmPlaythroughRequest {
+  accept: boolean;
+  reason?: string;
+  pointsOverride?: number /* int */;
+  revision?: number /* int64 */;
+}
+export interface GrantItemRequest {
+  requestId: string;
+  targetUserId: number /* int64 */;
+  defId: string;
+  reason: string;
+}
+export interface GrantItemResponse {
+  item: ItemView;
+  activityId: number /* int64 */;
+}
 /**
  * LeaderboardRow is one player's standing.
  */
@@ -462,6 +514,8 @@ export interface LeaderboardRow {
   points: number /* int */;
   completed: number /* int */;
   dropped: number /* int */;
+  averageRating: number | null;
+  ratingCount: number /* int */;
   /**
    * Playing is the title of the current game, if any.
    */
@@ -484,6 +538,12 @@ export interface QueueEntry {
    */
   item: ItemView | null;
   game: string;
+  scorePreview?: ScorePreview;
+  revision?: number /* int64 */;
+}
+export interface ScorePreview {
+  playthroughPoints: number /* int */;
+  playerPointsDelta: number /* int */;
 }
 export interface ActivityEntry {
   id: number /* int64 */;
@@ -491,10 +551,24 @@ export interface ActivityEntry {
   message: string;
   actorName: string;
   createdAt: string;
+  actorUserId: number | null;
+  targetUserId: number | null;
+  outcome: string | null;
+  pointsDelta: number | null;
+  pointChanges?: PointChange[];
   /**
    * Spin is set for spins, so viewers (the OBS overlay) can replay the wheel.
    */
   spin: SpinInfo | null;
+}
+export interface PointChange {
+  userId: number /* int64 */;
+  delta: number /* int */;
+}
+export interface ActivityStats {
+  date: string;
+  timeZone: string;
+  count: number /* int64 */;
 }
 /**
  * SpinInfo is the snapshot of a spin in the journal.

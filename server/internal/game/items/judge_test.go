@@ -54,13 +54,14 @@ func TestJudgeEditsHoursAfterConfirmation(t *testing.T) {
 			pt = p
 		}
 	}
-	expectErr(t, sc.e.EditPlaythrough(sc.s, sc.judge, pt.ID, 0, ""), game.ErrBadInput)
-	if err := sc.e.EditPlaythrough(sc.s, sc.judge, pt.ID, 8, " https://proof "); err != nil {
+	expectErr(t, sc.e.EditPlaythrough(sc.s, sc.judge, pt.ID, 0), game.ErrBadInput)
+	pt.Proof = "https://proof" // a record created before links became archive-only
+	if err := sc.e.EditPlaythrough(sc.s, sc.judge, pt.ID, 8); err != nil {
 		t.Fatal(err)
 	}
 	sc.expectTotal(a, 17+2+rec)
 	if pt.Proof != "https://proof" {
 		t.Fatalf("proof = %q", pt.Proof)
 	}
-	expectErr(t, sc.e.EditPlaythrough(sc.s, a, pt.ID, 1, ""), game.ErrNotJudge)
+	expectErr(t, sc.e.EditPlaythrough(sc.s, a, pt.ID, 1), game.ErrNotJudge)
 }

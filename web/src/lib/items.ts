@@ -1,3 +1,19 @@
+import { isPictureLink } from './brokenImages'
+
+const defaultPictures = import.meta.glob<string>('./*.webp', {
+  base: '../../../vendor/item-icons',
+  eager: true,
+  import: 'default',
+  query: '?url',
+})
+
+/** Prefer the judge's picture, then the bundled picture. */
+export function itemPicture(defId: string, custom: string | undefined, isBroken: (url: string) => boolean) {
+  if (isPictureLink(custom) && !isBroken(custom)) return custom
+  const bundled = defaultPictures[`./${defId}.webp`]
+  if (bundled && !isBroken(bundled)) return bundled
+}
+
 /** Section titles for item kinds, in display order. */
 export const kindLabels: Record<string, string> = {
   effect: 'Эффекты',
@@ -5,7 +21,7 @@ export const kindLabels: Record<string, string> = {
   drop: 'Дроп-дебаффы',
 }
 
-/** Default icon of each item; a judge may replace it with a picture. */
+/** Fallback for items without a working picture. */
 export const itemEmoji: Record<string, string> = {
   // effects
   opaaa: '🎉',

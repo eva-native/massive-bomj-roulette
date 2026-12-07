@@ -9,6 +9,8 @@ import type {
   LeaderboardRow,
   Me,
   Movie,
+  MovieInput,
+  Preferences,
 } from '@/api/types.gen'
 
 const json = (status: number, body?: unknown) =>
@@ -29,6 +31,7 @@ export function fakeBackend(opts: { config?: AppConfig; me?: Me | null; items?: 
   let me: Me | null = opts.me ?? null
   let nextId = 100
   const events = new Map<string, FakeEvent>()
+  const preferences = new Map<number, Preferences>()
   const requests: { method: string; url: string; body?: unknown }[] = []
   const overrides: { method: string; path: RegExp; handle: (body: unknown) => unknown }[] = []
 
@@ -55,7 +58,7 @@ export function fakeBackend(opts: { config?: AppConfig; me?: Me | null; items?: 
           title,
           status: 'active',
           settings,
-          members: [{ userId: judge.id, name: judge.name, avatarUrl: '', isParticipant: false, isJudge: true }],
+          members: [{ userId: judge.id, name: judge.name, avatarUrl: '', isParticipant: false, isJudge: true, displayName: null }],
           me: null,
         },
         games: extra.games ?? [],
@@ -77,6 +80,14 @@ export function fakeBackend(opts: { config?: AppConfig; me?: Me | null; items?: 
 
       if (url === '/api/config') return json(200, config)
       if (url === '/api/me') return me ? json(200, me) : json(401, { error: 'not logged in' })
+      if (url === '/api/me/preferences') {
+        if (!me) return json(401, { error: 'not logged in' })
+        const current = preferences.get(me.id) ?? { theme: 'dark', compact: false, judgeBadge: true, timerHint: true }
+        if (method !== 'PATCH') return json(200, current)
+        const updated = { ...current, ...body }
+        preferences.set(me.id, updated)
+        return json(200, updated)
+      }
       if (url === '/auth/dev/login') {
         me = { id: nextId++, name: body.name, avatarUrl: '', isAdmin: false }
         return json(200, me)
@@ -105,7 +116,7 @@ export function fakeBackend(opts: { config?: AppConfig; me?: Me | null; items?: 
         return json(201, withMe(events.get(body.slug)!.detail))
       }
 
-      const m = url.match(/^\/api\/events\/([^/?]+)(?:\/(\w+))?(?:\/(\d+))?(?:\?.*)?$/)
+      const m = url.match(/^\/api\/events\/([^/?]+)(?:\/(\w+))?(?:\/(\d+|stats|me\/profile))?(?:\?.*)?$/)
       const ev = m && events.get(decodeURIComponent(m[1]!))
       if (!m || !ev) return json(404, { error: 'не найдено' })
       const [, , sub, id] = m
@@ -119,8 +130,14 @@ export function fakeBackend(opts: { config?: AppConfig; me?: Me | null; items?: 
       if (sub === 'join') {
         const existing = membership(ev.detail)
         if (existing) existing.isParticipant = true
-        else ev.detail.members.push({ userId: me!.id, name: me!.name, avatarUrl: '', isParticipant: true, isJudge: false })
+        else ev.detail.members.push({ userId: me!.id, name: me!.name, avatarUrl: '', isParticipant: true, isJudge: false, displayName: null })
         return json(200, withMe(ev.detail))
+      }
+      if (sub === 'members' && id === 'me/profile' && method === 'PATCH') {
+        const existing = membership(ev.detail)
+        if (!existing) return json(me ? 403 : 401, { error: 'нет прав' })
+        existing.displayName = body.displayName
+        return json(200, existing)
       }
       if (sub === 'items') {
         return json(
@@ -135,7 +152,7 @@ export function fakeBackend(opts: { config?: AppConfig; me?: Me | null; items?: 
       if (sub === 'games' && method === 'GET') return json(200, ev.games)
       if (sub === 'games' && method === 'POST') {
         const input = body as GameInput
-        const g: Game = { id: nextId++, ...input, basePoints: input.hltbHours, addedBy: me!.id, addedByName: me!.name }
+        const g: Game = { id: nextId++, ...input, description: input.description ?? null, basePoints: input.hltbHours, addedBy: me!.id, addedByName: me!.name }
         ev.games.push(g)
         return json(201, g)
       }
@@ -144,10 +161,18 @@ export function fakeBackend(opts: { config?: AppConfig; me?: Me | null; items?: 
         return new Response(null, { status: 204 })
       }
       if (sub === 'movies' && method === 'GET') return json(200, ev.movies)
+      if (sub === 'movies' && method === 'POST') {
+        const input = body as MovieInput
+        const movie: Movie = { id: nextId++, title: input.title, year: input.year ?? null, rating: input.rating ?? null, addedBy: me!.id, addedByName: me!.name }
+        ev.movies.push(movie)
+        return json(201, movie)
+      }
+      if (sub === 'activity' && id === 'stats') return json(200, { date: '2026-12-06', timeZone: 'Europe/Moscow', count: 0 })
+      if (sub === 'activity' && !id && method === 'GET') return json(200, [])
       if (sub === 'leaderboard') {
         const rows: LeaderboardRow[] = ev.detail.members
           .filter((m) => m.isParticipant)
-          .map((m) => ({ player: { id: m.userId, name: m.name, avatarUrl: m.avatarUrl }, points: 0, completed: 0, dropped: 0, playing: '' }))
+          .map((m) => ({ player: { id: m.userId, name: m.displayName ?? m.name, avatarUrl: m.avatarUrl }, points: 0, completed: 0, dropped: 0, playing: '', averageRating: null, ratingCount: 0 }))
         return json(200, rows)
       }
       return json(404, { error: 'не найдено' })

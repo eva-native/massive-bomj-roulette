@@ -12,6 +12,7 @@ const (
 	SourceSpeed       = "speed"
 	SourceRecord      = "record"
 	SourceDropPenalty = "drop_penalty"
+	SourceAdjustment  = "judge_adjustment"
 )
 
 // Entry is one line of the points ledger.
@@ -228,8 +229,54 @@ func (r *run) scorePlaythrough(pt *Playthrough, records map[int64]*Playthrough) 
 				}
 			}
 		}
+		if pt.Adjustment != nil {
+			l.entries = append(l.entries, Entry{Player: pt.Player, Playthrough: pt.ID, Source: SourceAdjustment, Points: pt.Adjustment.Delta})
+		}
 	}
 	return l.entries
+}
+
+// PlaythroughPoints is the owner's ledger sum for this game.
+func PlaythroughPoints(entries []Entry, pt *Playthrough) int {
+	total := 0
+	for _, entry := range entries {
+		if entry.Playthrough == pt.ID && entry.Player == pt.Player {
+			total += entry.Points
+		}
+	}
+	return total
+}
+
+func (e *Engine) PreviewConfirmation(s *State, judge PlayerID, id int64) ([]Entry, error) {
+	pt := s.Playthrough(id)
+	if pt == nil {
+		return nil, ErrNotAllowed
+	}
+	// Accepting a result edits this report and appends a turn. It can also
+	// spend forced choices or move items off a technical drop. Scoring only
+	// reads the rest of the snapshot, which is shared to keep the queue cheap.
+	cp := *s
+	cp.Turns = slices.Clone(s.Turns)
+	cp.Playthroughs = slices.Clone(s.Playthroughs)
+	report := *pt
+	cp.Playthroughs[slices.Index(s.Playthroughs, pt)] = &report
+	cp.Items = slices.Clone(s.Items)
+	for i, it := range s.Items {
+		carried := pt.Outcome == OutcomeTech && slices.Contains(it.Chain, pt.ID)
+		forced := it.Player == pt.Player && it.Forced && it.Placement == PlacePocket
+		if !carried && !forced {
+			continue
+		}
+		item := *it
+		if carried {
+			item.Chain = slices.Clone(it.Chain)
+		}
+		cp.Items[i] = &item
+	}
+	if err := e.ConfirmGame(&cp, judge, id, true, ""); err != nil {
+		return nil, err
+	}
+	return e.Score(&cp), nil
 }
 
 func (r *run) status(it *Item, pt *Playthrough, d *Def) Status {

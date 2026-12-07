@@ -118,7 +118,7 @@ func (q *Queries) GetEventForGameSubmission(ctx context.Context, slug string) (E
 }
 
 const getMember = `-- name: GetMember :one
-SELECT event_id, user_id, is_participant, is_judge, joined_at FROM event_members WHERE event_id = $1 AND user_id = $2
+SELECT event_id, user_id, is_participant, is_judge, joined_at, display_name FROM event_members WHERE event_id = $1 AND user_id = $2
 `
 
 type GetMemberParams struct {
@@ -135,6 +135,7 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (EventMemb
 		&i.IsParticipant,
 		&i.IsJudge,
 		&i.JoinedAt,
+		&i.DisplayName,
 	)
 	return i, err
 }
@@ -192,7 +193,7 @@ func (q *Queries) ListEvents(ctx context.Context, userID int64) ([]ListEventsRow
 }
 
 const listMembers = `-- name: ListMembers :many
-SELECT m.user_id, m.is_participant, m.is_judge, m.joined_at, u.name, u.avatar_url
+SELECT m.user_id, m.is_participant, m.is_judge, m.joined_at, u.name, u.avatar_url, m.display_name
 FROM event_members m
 JOIN users u ON u.id = m.user_id
 WHERE m.event_id = $1
@@ -206,6 +207,7 @@ type ListMembersRow struct {
 	JoinedAt      time.Time
 	Name          string
 	AvatarURL     string
+	DisplayName   *string
 }
 
 func (q *Queries) ListMembers(ctx context.Context, eventID int64) ([]ListMembersRow, error) {
@@ -224,6 +226,7 @@ func (q *Queries) ListMembers(ctx context.Context, eventID int64) ([]ListMembers
 			&i.JoinedAt,
 			&i.Name,
 			&i.AvatarURL,
+			&i.DisplayName,
 		); err != nil {
 			return nil, err
 		}
@@ -235,11 +238,37 @@ func (q *Queries) ListMembers(ctx context.Context, eventID int64) ([]ListMembers
 	return items, nil
 }
 
+const setMemberDisplayName = `-- name: SetMemberDisplayName :one
+UPDATE event_members SET display_name = $3
+WHERE event_id = $1 AND user_id = $2
+RETURNING event_id, user_id, is_participant, is_judge, joined_at, display_name
+`
+
+type SetMemberDisplayNameParams struct {
+	EventID     int64
+	UserID      int64
+	DisplayName *string
+}
+
+func (q *Queries) SetMemberDisplayName(ctx context.Context, arg SetMemberDisplayNameParams) (EventMember, error) {
+	row := q.db.QueryRow(ctx, setMemberDisplayName, arg.EventID, arg.UserID, arg.DisplayName)
+	var i EventMember
+	err := row.Scan(
+		&i.EventID,
+		&i.UserID,
+		&i.IsParticipant,
+		&i.IsJudge,
+		&i.JoinedAt,
+		&i.DisplayName,
+	)
+	return i, err
+}
+
 const setMemberRoles = `-- name: SetMemberRoles :one
 UPDATE event_members
 SET is_participant = $3, is_judge = $4
 WHERE event_id = $1 AND user_id = $2
-RETURNING event_id, user_id, is_participant, is_judge, joined_at
+RETURNING event_id, user_id, is_participant, is_judge, joined_at, display_name
 `
 
 type SetMemberRolesParams struct {
@@ -263,6 +292,7 @@ func (q *Queries) SetMemberRoles(ctx context.Context, arg SetMemberRolesParams) 
 		&i.IsParticipant,
 		&i.IsJudge,
 		&i.JoinedAt,
+		&i.DisplayName,
 	)
 	return i, err
 }
@@ -303,7 +333,7 @@ VALUES ($1, $2, $3, $4)
 ON CONFLICT (event_id, user_id) DO UPDATE
 SET is_participant = event_members.is_participant OR EXCLUDED.is_participant,
     is_judge = event_members.is_judge OR EXCLUDED.is_judge
-RETURNING event_id, user_id, is_participant, is_judge, joined_at
+RETURNING event_id, user_id, is_participant, is_judge, joined_at, display_name
 `
 
 type UpsertMemberParams struct {
@@ -328,6 +358,7 @@ func (q *Queries) UpsertMember(ctx context.Context, arg UpsertMemberParams) (Eve
 		&i.IsParticipant,
 		&i.IsJudge,
 		&i.JoinedAt,
+		&i.DisplayName,
 	)
 	return i, err
 }

@@ -201,12 +201,33 @@ type Playthrough struct {
 	TurnID  int64
 	Outcome Outcome
 	Hours   float64
-	Proof   string
+	Proof   string `json:",omitempty"` // legacy; retained for the judge's archive
 	// Review is the player's own words about the game; it does not affect points.
-	Review       string `json:",omitempty"`
-	Confirmed    bool
-	Rejected     bool   `json:",omitempty"`
-	RejectReason string `json:",omitempty"`
+	Review          string `json:",omitempty"`
+	Confirmed       bool
+	Rejected        bool   `json:",omitempty"`
+	RejectReason    string `json:",omitempty"`
+	Rating          *int   `json:",omitempty"`
+	EffectsSnapshot []ReportEffect
+	Revision        int64            `json:",omitempty"`
+	Adjustment      *ScoreAdjustment `json:",omitempty"`
+}
+
+type ReportEffect struct {
+	ItemID  int64  `json:"itemId"`
+	DefID   string `json:"defId"`
+	Name    string `json:"name"`
+	Kind    Kind   `json:"kind"`
+	Blocked bool   `json:"blocked"`
+}
+
+type ScoreAdjustment struct {
+	AutomaticPoints int      `json:"automaticPoints"`
+	OverridePoints  int      `json:"overridePoints"`
+	Delta           int      `json:"delta"`
+	ActorUserID     PlayerID `json:"actorUserId"`
+	Reason          string   `json:"reason"`
+	At              string   `json:"at"`
 }
 
 // Placement says where an item currently is.
@@ -241,7 +262,7 @@ type Item struct {
 	Submitted bool
 	// Forced marks a bonus activated at once instead of going to the pocket.
 	Forced bool
-	// Finished ends a listening item («Голосование за Путина»). FinishedBy is
+	// Finished ends a listening item («Подарок судьбы»). FinishedBy is
 	// the item that caused it, so a reroll of that item can undo it.
 	Finished   bool
 	FinishedBy int64

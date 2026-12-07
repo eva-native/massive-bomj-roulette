@@ -11,10 +11,10 @@ const alice: Me = { id: 2, name: 'Алиса', avatarUrl: '', isAdmin: false }
 
 const items: ItemDef[] = [
   {
-    id: 'opaaa', name: 'ОПАААА', concept: 'Получи плюс 4 очка.', kind: 'effect', defaultWeight: 1, weight: 1, enabled: true, specialGames: [],
+    id: 'opaaa', name: 'Зарплата', concept: 'Получи плюс 4 очка.', kind: 'effect', defaultWeight: 1, weight: 1, enabled: true, grantable: false, specialGames: [],
     params: [{ name: 'points', label: 'Очки', default: 4, min: -100, max: 100, value: 4 }],
   },
-  { id: 'parachute', name: 'Парашют', concept: 'За дроп игры не теряешь очки.', kind: 'bonus', defaultWeight: 1, weight: 1, enabled: true, specialGames: [], params: [] },
+  { id: 'parachute', name: 'Парашют', concept: 'За дроп игры не теряешь очки.', kind: 'bonus', defaultWeight: 1, weight: 1, enabled: true, grantable: true, specialGames: [], params: [] },
 ]
 
 describe('events', () => {
@@ -43,7 +43,7 @@ describe('events', () => {
   it('lets a player join and add a game; others cannot edit it', async () => {
     const backend = fakeBackend({ me: alice, items })
     backend.addEvent('lbr', 'ЛБР', admin, {
-      games: [{ id: 7, title: 'Чужая игра', hltbHours: 10, rating: 80, year: 2015, specialKey: '', basePoints: 17, addedBy: 99, addedByName: 'Боб', coverUrl: '' }],
+      games: [{ id: 7, title: 'Чужая игра', hltbHours: 10, rating: 80, year: 2015, specialKey: '', basePoints: 17, addedBy: 99, addedByName: 'Боб', coverUrl: '', description: null }],
     })
     vi.stubGlobal('fetch', backend.fetch)
     const user = userEvent.setup()
@@ -129,7 +129,7 @@ describe('events', () => {
     const user = userEvent.setup()
     renderApp('/e/lbr/settings')
 
-    const weight = await screen.findByLabelText('Вес «ОПАААА»')
+    const weight = await screen.findByLabelText('Вес «Зарплата»')
     await user.clear(weight)
     await user.type(weight, '5')
     const points = screen.getByLabelText(/^Очки/)
@@ -166,14 +166,17 @@ describe('item pictures in the settings', () => {
     vi.stubGlobal('fetch', backend.fetch)
     const user = userEvent.setup()
     renderApp('/e/lbr/settings')
-    const field = await screen.findByLabelText('Иконка «ОПАААА»')
+    const field = await screen.findByLabelText('Иконка «Зарплата»')
     return { user, field }
   }
 
-  it('loads nothing while the judge types, and checks the link once they leave the field', async () => {
+  it('keeps the bundled picture while the judge types, and checks the link once they leave the field', async () => {
     const { user, field } = await openSettings()
+    const bundled = document.querySelector('img[src$="/opaaa.webp"]')
+    expect(bundled).toBeInTheDocument()
     await user.type(field, gone)
-    expect(document.querySelector('img')).toBeNull() // no request for "h", "ht", "htt"…
+    expect(bundled).toBeInTheDocument()
+    expect(pictures(gone)).toHaveLength(0)
 
     await user.tab()
     const [preview] = pictures(gone)

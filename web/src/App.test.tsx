@@ -29,7 +29,7 @@ describe('login', () => {
 
     await router.navigate('/')
     expect(await screen.findByText('Алиса')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Выйти' }))
+    await user.click(await screen.findByRole('button', { name: 'Выйти из аккаунта' }))
     expect(await screen.findByRole('link', { name: 'Войти' })).toBeInTheDocument()
   })
 

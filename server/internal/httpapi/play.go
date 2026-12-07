@@ -29,6 +29,8 @@ func (s *Server) routePlay(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/events/{slug}/leaderboard", s.leaderboard)
 	mux.HandleFunc("GET /api/events/{slug}/queue", s.queue)
 	mux.HandleFunc("GET /api/events/{slug}/activity", s.activity)
+	mux.HandleFunc("GET /api/events/{slug}/activity/stats", s.activityStats)
+	mux.HandleFunc("POST /api/events/{slug}/grants", s.grantItem)
 	mux.HandleFunc("GET /api/events/{slug}/stream", s.stream)
 }
 
@@ -77,11 +79,15 @@ func (s *Server) finish(w http.ResponseWriter, r *http.Request) {
 	if !ok || !requireLogin(w, r) {
 		return
 	}
-	var req api.FinishRequest
+	// Older clients can still send proof; it can no longer modify the archive.
+	var req struct {
+		api.FinishRequest
+		Proof json.RawMessage `json:"proof"`
+	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	v, err := s.play.Finish(r.Context(), r.PathValue("slug"), user(r), id, req)
+	v, err := s.play.Finish(r.Context(), r.PathValue("slug"), user(r), id, req.FinishRequest)
 	respond(s, w, http.StatusOK, v, err)
 }
 
@@ -131,11 +137,19 @@ func (s *Server) confirmGame(w http.ResponseWriter, r *http.Request) {
 	if !ok || !requireLogin(w, r) {
 		return
 	}
-	var req api.ConfirmRequest
+	var req struct {
+		api.ConfirmPlaythroughRequest
+		Accept *bool `json:"accept"`
+	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := s.play.ConfirmGame(r.Context(), r.PathValue("slug"), user(r), id, req.Accept, req.Reason); err != nil {
+	if req.Accept == nil {
+		writeError(w, http.StatusBadRequest, "укажите accept: true или false")
+		return
+	}
+	req.ConfirmPlaythroughRequest.Accept = *req.Accept
+	if err := s.play.ConfirmPlaythrough(r.Context(), r.PathValue("slug"), user(r), id, req.ConfirmPlaythroughRequest); err != nil {
 		s.serviceError(w, err)
 		return
 	}
@@ -163,11 +177,14 @@ func (s *Server) editPlaythrough(w http.ResponseWriter, r *http.Request) {
 	if !ok || !requireLogin(w, r) {
 		return
 	}
-	var req api.EditPlaythroughRequest
+	var req struct {
+		api.EditPlaythroughRequest
+		Proof json.RawMessage `json:"proof"`
+	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := s.play.EditPlaythrough(r.Context(), r.PathValue("slug"), user(r), id, req); err != nil {
+	if err := s.play.EditPlaythrough(r.Context(), r.PathValue("slug"), user(r), id, req.EditPlaythroughRequest); err != nil {
 		s.serviceError(w, err)
 		return
 	}
@@ -228,8 +245,41 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	list, err := s.play.Activity(r.Context(), r.PathValue("slug"), limit)
+	var before *int64
+	if raw := r.URL.Query().Get("beforeId"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			writeError(w, http.StatusBadRequest, "beforeId должен быть положительным целым")
+			return
+		}
+		before = &id
+	}
+	if limit > 200 {
+		limit = 50
+	}
+	list, err := s.play.ActivityPage(r.Context(), r.PathValue("slug"), limit, before)
 	respond(s, w, http.StatusOK, list, err)
+}
+
+func (s *Server) activityStats(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.play.ActivityStats(r.Context(), r.PathValue("slug"), r.URL.Query().Get("date"))
+	respond(s, w, http.StatusOK, stats, err)
+}
+
+func (s *Server) grantItem(w http.ResponseWriter, r *http.Request) {
+	if !requireLogin(w, r) {
+		return
+	}
+	var req api.GrantItemRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	out, created, err := s.play.GrantItem(r.Context(), r.PathValue("slug"), user(r), req)
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	respond(s, w, status, out, err)
 }
 
 // keepAlive is how often an idle stream sends a comment, so proxies keep it open.

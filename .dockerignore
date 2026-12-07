@@ -2,6 +2,7 @@
 .github
 .env
 docs
+MBR EFFECTS PICS.zip
 **/node_modules
 web/dist
 server/internal/webui/dist

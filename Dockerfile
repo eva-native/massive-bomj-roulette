@@ -5,6 +5,7 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/ ./
+COPY vendor/item-icons/ /vendor/item-icons/
 # The release tag or commit; the rules link points to it (.git is not copied).
 ARG MBR_VERSION
 RUN npm run build

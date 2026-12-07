@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useItems } from '@/api/events'
 import type { ItemDef } from '@/api/types.gen'
 import { ItemIcon } from '@/components/ItemIcon'
+import { CatalogArt } from '@/components/CatalogArt'
 import { RuleText } from '@/components/RuleText'
 import { Badge, ErrorText, Loading, Field, Input } from '@/components/ui'
 import { cn } from '@/lib/cn'
@@ -13,6 +14,7 @@ export function RulesTab() {
   const { event } = useEventContext()
   const items = useItems(event.slug)
   const [search, setSearch] = useState('')
+  const [category, setCategory] = useState('')
 
   if (items.isPending) return <Loading />
   if (items.isError) return <ErrorText error={items.error} />
@@ -21,32 +23,22 @@ export function RulesTab() {
   const shown = items.data.filter((it) => `${it.name} ${it.concept}`.toLocaleLowerCase('ru').includes(query))
   const total = (kind: string) => items.data.filter((it) => it.enabled && (kind === 'drop' ? it.kind === 'drop' : it.kind !== 'drop')).reduce((n, it) => n + it.weight, 0)
   return (
-    <div className="flex flex-col gap-6">
-      <p className="text-sm text-muted">
-        Как идёт ход и считаются очки — в{' '}
-        <a href={RULES_URL} target="_blank" rel="noreferrer" className="text-link underline">
-          общих правилах ивента
-        </a>
-        .
-      </p>
-      <Field label="Найти предмет"><Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} /></Field>
-      <nav aria-label="Виды предметов" className="flex flex-wrap gap-3">
-        {Object.entries(kindLabels).map(([kind, label]) => <a key={kind} href={`#items-${kind}`} className="text-link underline">{label} {shown.filter((it) => it.kind === kind).length}</a>)}
-      </nav>
-      <p className="text-xs text-muted">Базовый шанс по весам ивента. Эффекты и бонусы делят колесо; на колесе игрока шансы зависят от доступных ему предметов.</p>
-      {shown.length === 0 && <p role="status">Ничего не найдено.</p>}
-      {Object.entries(kindLabels).map(([kind, label]) => {
-        const list = shown.filter((it) => it.kind === kind).sort((a, b) => Number(b.enabled) - Number(a.enabled))
-        if (list.length === 0) return null
-        return (
-          <section id={`items-${kind}`} key={kind} className="flex flex-col gap-2">
-            <h2 className="text-lg font-semibold">{label}</h2>
-            {list.map((it) => (
-              <ItemCard key={it.id} item={it} total={total(kind)} icons={event.settings.icons} />
-            ))}
-          </section>
-        )
-      })}
+    <div className="flex flex-col gap-4">
+      <div className="flat-panel flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-sm font-bold uppercase tracking-wider">Каталог предметов и эффектов</h2>
+        <div role="group" aria-label="Виды предметов" className="no-scrollbar flex max-w-full gap-1.5 overflow-x-auto">
+        {Object.entries({ '': 'Все', ...kindLabels }).map(([kind, label]) => <button key={kind} type="button" className="filter-pill"
+          aria-pressed={category === kind} onClick={() => setCategory(kind)}>{kind === 'effect' ? 'Предметы' : label}</button>)}
+        </div>
+        <Field label="Найти предмет" className="w-full sm:max-w-64"><Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} /></Field>
+      </div>
+      {!shown.some((it) => !category || it.kind === category) && <p role="status">Ничего не найдено.</p>}
+      <div className="catalog-grid">
+        {Object.keys(kindLabels).flatMap((kind) => shown.filter((it) => it.kind === kind && (!category || it.kind === category))
+          .sort((a, b) => Number(b.enabled) - Number(a.enabled))).map((item) =>
+          <ItemCard key={item.id} item={item} total={total(item.kind)} icons={event.settings.icons} />)}
+      </div>
+      <p className="text-xs text-sub">В каталоге указан базовый шанс по весам ивента. На колесе игрока шанс зависит от доступных ему предметов. Подробнее — в <a href={RULES_URL} target="_blank" rel="noreferrer" className="text-link underline">общих правилах ивента</a>.</p>
     </div>
   )
 }
@@ -56,10 +48,12 @@ function ItemCard({ item, icons, total }: { item: ItemDef; icons: Record<string,
     <article
       // A disabled item stays readable: a dashed border and the «выключен» badge mark it, not transparency.
       className={cn(
-        'rounded-xl border border-stone-200 bg-white p-3 dark:border-stone-800 dark:bg-stone-900',
+        'surface overflow-hidden rounded-lg',
         !item.enabled && 'border-dashed border-stone-300 dark:border-stone-700',
       )}
     >
+      <div className="border-b border-base"><CatalogArt title={item.name} subtitle={kindLabels[item.kind]} /></div>
+      <div className="p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 font-medium">
           <ItemIcon defId={item.id} kind={item.kind} icons={icons} />
@@ -67,10 +61,11 @@ function ItemCard({ item, icons, total }: { item: ItemDef; icons: Record<string,
         </h3>
         <div className="flex gap-2">
           {!item.enabled && <Badge>выключен</Badge>}
-          <Badge>шанс {((item.enabled && total > 0 ? item.weight / total : 0) * 100).toLocaleString('ru', { maximumFractionDigits: 2 })} %</Badge>
+          <Badge><span className="font-mono">шанс {((item.enabled && total > 0 ? item.weight / total : 0) * 100).toLocaleString('ru', { maximumFractionDigits: 2 })} %</span></Badge>
         </div>
       </div>
-      <RuleText text={item.concept} className="mt-1" />
+      <RuleText text={item.concept} className="mt-1 text-xs text-sub" />
+      </div>
     </article>
   )
 }

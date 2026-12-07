@@ -175,9 +175,9 @@ func act(t *testing.T, e *game.Engine, s *game.State, rnd *rand.Rand, p, judge g
 		ok(e.Choose(s, p, st.ID, st.Options[rnd.IntN(len(st.Options))]))
 	case game.StepPlay:
 		if rnd.IntN(3) == 0 {
-			ok(e.FinishGame(s, p, st.ID, game.OutcomeDropped, float64(rnd.IntN(10)), ""))
+			ok(e.FinishGame(s, p, st.ID, game.OutcomeDropped, float64(rnd.IntN(10))))
 		} else {
-			ok(e.FinishGame(s, p, st.ID, game.OutcomeCompleted, 1+float64(rnd.IntN(50)), "https://proof"))
+			ok(e.FinishGame(s, p, st.ID, game.OutcomeCompleted, 1+float64(rnd.IntN(50))))
 		}
 	}
 }

@@ -45,7 +45,7 @@ func TestTechDropCarriesItemsToTheNextGame(t *testing.T) {
 	}
 
 	sc.play(a, game.OutcomeCompleted, 10)
-	sc.expectTotal(a, 17+rec+4) // «ОПАААА» counts on the new game
+	sc.expectTotal(a, 17+rec+4) // «Зарплата» counts on the new game
 	// The next turn is a normal one again.
 	sc.expectSteps(a, game.StepSpinItems, game.StepSpinGame, game.StepPlay)
 }

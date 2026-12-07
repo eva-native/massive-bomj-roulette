@@ -3,9 +3,12 @@ import { useMovieMutations, useMovies } from '@/api/events'
 import { useMe } from '@/api/hooks'
 import type { Movie } from '@/api/types.gen'
 import { InlineEdit } from '@/components/InlineEdit'
+import { CatalogArt } from '@/components/CatalogArt'
 import { Button } from '@/components/Button'
 import { Card, ErrorText, Input, Loading } from '@/components/ui'
+import { showNotice } from '@/lib/notice'
 import { useEventContext } from './context'
+import { poolAccess } from './poolAccess'
 
 export function MoviesTab() {
   const { event } = useEventContext()
@@ -13,27 +16,34 @@ export function MoviesTab() {
   const movies = useMovies(event.slug)
   const { add, update, remove } = useMovieMutations(event.slug)
   const [title, setTitle] = useState('')
-  const [editing, setEditing] = useState<{ id: number; title: string } | null>(null)
+  const [year, setYear] = useState('')
+  const [rating, setRating] = useState('')
+  const [editing, setEditing] = useState<{ original: Movie; title: string; year: string; rating: string } | null>(null)
+  const { isJudge, judgeOnly, canWrite, canManage } = poolAccess(event, me?.id)
 
-  const isJudge = event.me?.isJudge ?? false
-  const active = event.status === 'active'
-  const canEdit = (m: Movie) => active && (isJudge || m.addedBy === me?.id)
-
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
-    add.mutate({ title: title.trim() }, { onSuccess: () => setTitle('') })
+    if (!canWrite || !title.trim() || !year || !rating || add.isPending) return
+    try {
+      const movie = await add.mutateAsync({ title: title.trim(), year: Number(year), rating: Number(rating) })
+      setTitle((previous) => previous === title ? '' : previous)
+      setYear((previous) => previous === year ? '' : previous)
+      setRating((previous) => previous === rating ? '' : previous)
+      showNotice(`Фильм «${movie.title}» добавлен`, 'success')
+    } catch { /* The mutation error is rendered below the form. */ }
   }
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm text-muted">Киноколесо крутится по эффекту «Бабина». Просмотренный фильм больше не выпадает тому, кто его посмотрел.</p>
-
-      {event.me && active && (
+      {event.status === 'active' && judgeOnly && !isJudge && <p className="text-sm text-sub">Фильмы в пул вносит судья.</p>}
+      {canWrite && (
         <Card>
-          <form onSubmit={submit} className="flex gap-2">
-            <Input value={title} maxLength={200} placeholder="Название фильма" aria-label="Название фильма" onChange={(e) => setTitle(e.target.value)} />
-            <Button type="submit" disabled={!title.trim() || add.isPending}>
-              Добавить
+          <h2 className="mb-3 text-xs font-bold uppercase tracking-wider text-sub">Добавить фильм в каталог</h2>
+          <form onSubmit={submit} className="grid gap-3 sm:grid-cols-4">
+            <Input required className="text-xs" value={title} maxLength={200} placeholder="Название фильма" aria-label="Название фильма" onChange={(e) => setTitle(e.target.value)} />
+            <MovieFields required year={year} rating={rating} onYear={setYear} onRating={setRating} />
+            <Button type="submit" disabled={!title.trim() || !year || !rating || add.isPending}>
+              Добавить фильм
             </Button>
           </form>
           <p className="mt-2 text-xs text-muted">Название фильма, не ссылка.</p>
@@ -48,19 +58,26 @@ export function MoviesTab() {
       <ErrorText error={movies.error ?? update.error ?? remove.error} />
       {movies.data?.length === 0 && <p className="text-muted">Фильмов пока нет.</p>}
 
-      <ul className="flex flex-col gap-2">
-        {movies.data?.map((m) => (
+      <ul className="catalog-grid">
+        {movies.data?.slice().sort((a, b) => b.id - a.id).map((m) => (
           <li key={m.id}>
-            <InlineEdit active={editing?.id === m.id} onCancel={() => { if (!update.isPending) setEditing(null) }} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white p-3 dark:border-stone-800 dark:bg-stone-900">
-              {editing?.id === m.id ? (
+            <InlineEdit active={editing?.original.id === m.id && canManage(m)} onCancel={() => { if (!update.isPending) setEditing(null) }} className="surface h-full overflow-hidden rounded-lg">
+              {editing?.original.id === m.id && canManage(m) ? (
                 <form
-                  className="flex w-full flex-wrap gap-2"
+                  className="flex w-full flex-wrap gap-2 p-3"
                   onSubmit={(e) => {
                     e.preventDefault()
-                    update.mutate({ id: m.id, input: { title: editing.title.trim() } }, { onSuccess: () => setEditing(null) })
+                    const year = editing.year === '' ? null : Number(editing.year)
+                    const rating = editing.rating === '' ? null : Number(editing.rating)
+                    update.mutate({ id: m.id, input: {
+                      title: editing.title.trim(),
+                      year: year === (editing.original.year ?? null) ? undefined : year,
+                      rating: rating === (editing.original.rating ?? null) ? undefined : rating,
+                    } }, { onSuccess: () => setEditing(null) })
                   }}
                 >
-                  <Input disabled={update.isPending} value={editing.title} maxLength={200} aria-label="Название фильма" onChange={(e) => setEditing({ id: m.id, title: e.target.value })} />
+                  <Input disabled={update.isPending} value={editing.title} maxLength={200} aria-label="Название фильма" onChange={(e) => setEditing({ ...editing, title: e.target.value })} />
+                  <MovieFields year={editing.year} rating={editing.rating} onYear={(year) => setEditing({ ...editing, year })} onRating={(rating) => setEditing({ ...editing, rating })} />
                   <Button type="submit" disabled={!editing.title.trim() || update.isPending}>
                     Сохранить
                   </Button>
@@ -70,13 +87,17 @@ export function MoviesTab() {
                 </form>
               ) : (
                 <>
-                  <div>
-                    <p className="font-medium">{safeMovieURL(m.title) ? <a href={m.title.trim()} target="_blank" rel="noreferrer" className="text-link underline">{m.title}</a> : m.title}</p>
-                    <p className="text-sm text-muted">добавил {m.addedByName}</p>
+                  <div className="border-b border-base"><CatalogArt title={m.title} subtitle={m.year?.toString() ?? 'Фильм'} movie /></div>
+                  <div className="flex items-center justify-between gap-2 p-3.5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold">{safeMovieURL(m.title) ? <a href={m.title.trim()} target="_blank" rel="noreferrer" className="text-link underline">{m.title}</a> : m.title}</p>
+                      <p className="font-mono text-xs text-dim">{m.year ?? '—'}</p>
+                    </div>
+                    <span className="surface-2 shrink-0 rounded px-2 py-1 font-mono text-xs font-bold accent-warn">★ {m.rating?.toFixed(1) ?? '—'}</span>
                   </div>
-                  {canEdit(m) && (
-                    <div className="flex gap-3">
-                      <button data-edit-trigger type="button" className="min-h-6 py-1 text-sm text-link hover:underline" onClick={() => setEditing({ id: m.id, title: m.title })}>
+              {canManage(m) && (
+                    <div className="flex gap-3 border-t border-base px-3.5">
+                      <button data-edit-trigger type="button" className="min-h-6 py-1 text-sm text-link hover:underline" onClick={() => setEditing({ original: m, title: m.title, year: m.year?.toString() ?? '', rating: m.rating?.toString() ?? '' })}>
                         Изменить
                       </button>
                       <button
@@ -98,6 +119,13 @@ export function MoviesTab() {
       </ul>
     </div>
   )
+}
+
+function MovieFields({ required, year, rating, onYear, onRating }: { required?: boolean; year: string; rating: string; onYear: (value: string) => void; onRating: (value: string) => void }) {
+  return <>
+    <Input type="number" min={1888} max={2100} required={required} placeholder="Год (напр. 2024)" aria-label="Год фильма" value={year} onChange={(e) => onYear(e.target.value)} className="text-xs" />
+    <Input type="number" min={1} max={10} step={0.1} required={required} placeholder="Оценка (1–10)" aria-label="Оценка фильма" value={rating} onChange={(e) => onRating(e.target.value)} className="text-xs" />
+  </>
 }
 
 function safeMovieURL(title: string) {

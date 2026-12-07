@@ -9,8 +9,19 @@ import (
 	"context"
 )
 
+const getPreferences = `-- name: GetPreferences :one
+SELECT preferences FROM users WHERE id = $1
+`
+
+func (q *Queries) GetPreferences(ctx context.Context, id int64) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getPreferences, id)
+	var preferences []byte
+	err := row.Scan(&preferences)
+	return preferences, err
+}
+
 const getUser = `-- name: GetUser :one
-SELECT id, discord_id, name, avatar_url, created_at, updated_at FROM users WHERE id = $1
+SELECT id, discord_id, name, avatar_url, created_at, updated_at, preferences FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id int64) (User, error) {
@@ -23,8 +34,27 @@ func (q *Queries) GetUser(ctx context.Context, id int64) (User, error) {
 		&i.AvatarURL,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Preferences,
 	)
 	return i, err
+}
+
+const patchPreferences = `-- name: PatchPreferences :one
+UPDATE users SET preferences = preferences || $2::jsonb
+WHERE id = $1
+RETURNING preferences
+`
+
+type PatchPreferencesParams struct {
+	ID    int64
+	Patch []byte
+}
+
+func (q *Queries) PatchPreferences(ctx context.Context, arg PatchPreferencesParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, patchPreferences, arg.ID, arg.Patch)
+	var preferences []byte
+	err := row.Scan(&preferences)
+	return preferences, err
 }
 
 const upsertUserByDiscordID = `-- name: UpsertUserByDiscordID :one
@@ -32,7 +62,7 @@ INSERT INTO users (discord_id, name, avatar_url)
 VALUES ($1, $2, $3)
 ON CONFLICT (discord_id) DO UPDATE
 SET name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url, updated_at = now()
-RETURNING id, discord_id, name, avatar_url, created_at, updated_at
+RETURNING id, discord_id, name, avatar_url, created_at, updated_at, preferences
 `
 
 type UpsertUserByDiscordIDParams struct {
@@ -51,6 +81,7 @@ func (q *Queries) UpsertUserByDiscordID(ctx context.Context, arg UpsertUserByDis
 		&i.AvatarURL,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Preferences,
 	)
 	return i, err
 }

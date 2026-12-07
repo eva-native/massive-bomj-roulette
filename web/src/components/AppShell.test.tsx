@@ -32,6 +32,6 @@ it('says the server is down instead of offering to log in, and recovers by itsel
 
   down = false
   await act(() => vi.advanceTimersByTimeAsync(ME_RETRY_MS))
-  expect(screen.getByRole('button', { name: 'Выйти' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Выйти из аккаунта' })).toBeInTheDocument()
   expect(screen.queryByText('Сервер недоступен')).not.toBeInTheDocument()
 })
