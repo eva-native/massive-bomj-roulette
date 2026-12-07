@@ -7,5 +7,6 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   localStorage.clear()
+  sessionStorage.clear()
   forgetAllBrokenImages() // the page-wide memory of dead picture links
 })

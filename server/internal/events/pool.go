@@ -2,10 +2,13 @@ package events
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -50,7 +53,7 @@ func canEdit(u *auth.User, m db.EventMember, addedBy int64) error {
 func toGame(g db.Game, addedByName string) api.Game {
 	out := api.Game{
 		ID: g.ID, Title: g.Title, HLTBHours: int(g.HltbHours), Rating: int(g.Rating), Year: int(g.Year),
-		AddedBy: g.AddedBy, AddedByName: addedByName, CoverURL: g.CoverUrl,
+		AddedBy: g.AddedBy, AddedByName: addedByName, CoverURL: g.CoverUrl, Description: g.Description,
 	}
 	if g.SpecialKey != nil {
 		out.SpecialKey = *g.SpecialKey
@@ -72,7 +75,7 @@ func (s *Service) Games(ctx context.Context, slug string) ([]api.Game, error) {
 	for _, r := range rows {
 		out = append(out, toGame(db.Game{
 			ID: r.ID, EventID: r.EventID, AddedBy: r.AddedBy, Title: r.Title, HltbHours: r.HltbHours,
-			Rating: r.Rating, Year: r.Year, SpecialKey: r.SpecialKey, CoverUrl: r.CoverUrl,
+			Rating: r.Rating, Year: r.Year, SpecialKey: r.SpecialKey, CoverUrl: r.CoverUrl, Description: r.Description,
 		}, r.AddedByName))
 	}
 	return out, nil
@@ -161,7 +164,8 @@ func (s *Service) writePool(ctx context.Context, u *auth.User, slug string, writ
 	if u == nil {
 		return ErrUnauthenticated
 	}
-	return s.inTx(ctx, func(q *db.Queries) error {
+	var eventID int64
+	err := s.inTx(ctx, func(q *db.Queries) error {
 		// Serialize submissions with changes to event settings and other submissions.
 		ev, err := q.GetEventForGameSubmission(ctx, slug)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -170,6 +174,7 @@ func (s *Service) writePool(ctx context.Context, u *auth.User, slug string, writ
 		if err != nil {
 			return err
 		}
+		eventID = ev.ID
 		if ev.Status != StatusActive {
 			return ErrConflict
 		}
@@ -186,6 +191,10 @@ func (s *Service) writePool(ctx context.Context, u *auth.User, slug string, writ
 		}
 		return write(q, ev, m, settings)
 	})
+	if err == nil {
+		s.publishUpdate(eventID)
+	}
+	return err
 }
 
 func (s *Service) writeGame(ctx context.Context, u *auth.User, slug string, write func(*db.Queries, db.Event, db.EventMember, api.EventSettings) (db.Game, error)) (api.Game, error) {
@@ -249,7 +258,11 @@ func (s *Service) AddGame(ctx context.Context, u *auth.User, slug string, in api
 				return db.Game{}, fmt.Errorf("%w: можно добавить не больше %d игр на участника", ErrConflict, settings.MaxGamesPerMember)
 			}
 		}
-		return q.CreateGame(ctx, db.CreateGameParams{EventID: ev.ID, AddedBy: owner, Title: g.title, HltbHours: g.hltb, Rating: g.rating, Year: g.year, SpecialKey: g.specialKey, CoverUrl: g.cover})
+		description, err := cleanDescription(in.Description, nil)
+		if err != nil {
+			return db.Game{}, err
+		}
+		return q.CreateGame(ctx, db.CreateGameParams{EventID: ev.ID, AddedBy: owner, Title: g.title, HltbHours: g.hltb, Rating: g.rating, Year: g.year, SpecialKey: g.specialKey, CoverUrl: g.cover, Description: description})
 	})
 }
 
@@ -272,48 +285,113 @@ func (s *Service) UpdateGame(ctx context.Context, u *auth.User, slug string, id 
 		if settings.JudgeGameSubmissions && cur.SpecialKey != nil && g.specialKey == nil {
 			return db.Game{}, invalid("чтобы добавить обычную игру, создайте запись и выберите участника")
 		}
-		return q.UpdateGame(ctx, db.UpdateGameParams{
+		description, err := cleanDescription(in.Description, cur.Description)
+		if err != nil {
+			return db.Game{}, err
+		}
+		journal := func(string, string) error { return nil }
+		if g.hltb != cur.HltbHours || g.rating != cur.Rating || g.year != cur.Year {
+			journal, err = s.trackPoints(ctx, q, slug, u)
+			if err != nil {
+				return db.Game{}, err
+			}
+		}
+		row, err := q.UpdateGame(ctx, db.UpdateGameParams{
 			ID: id, EventID: ev.ID, Title: g.title, HltbHours: g.hltb, Rating: g.rating, Year: g.year, SpecialKey: g.specialKey,
-			CoverUrl: g.cover,
+			CoverUrl: g.cover, Description: description,
 		})
+		if err != nil {
+			return db.Game{}, err
+		}
+		return row, journal("edit_game", fmt.Sprintf("Изменены данные игры «%s»: очки пересчитаны", row.Title))
 	})
 }
 
 func (s *Service) DeleteGame(ctx context.Context, u *auth.User, slug string, id int64) error {
-	if u == nil {
-		return ErrUnauthenticated
-	}
-	ev, m, err := s.event(ctx, slug, u)
-	if err != nil {
-		return err
-	}
-	if _, err := poolWriteSettings(ev, m); err != nil {
-		return err
-	}
-	cur, err := s.st.GetGame(ctx, db.GetGameParams{ID: id, EventID: ev.ID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if err := canEdit(u, m, cur.AddedBy); err != nil {
-		return err
-	}
-	if s.usage != nil {
-		used, err := s.usage.GameInUse(ctx, slug, id)
+	return s.writePool(ctx, u, slug, func(q *db.Queries, ev db.Event, m db.EventMember, _ api.EventSettings) error {
+		cur, err := q.GetGame(ctx, db.GetGameParams{ID: id, EventID: ev.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
 		if err != nil {
 			return err
 		}
-		if used {
-			return fmt.Errorf("%w: игра уже выпадала на колесе, её нельзя удалить — только исправить", ErrConflict)
+		if err := canEdit(u, m, cur.AddedBy); err != nil {
+			return err
 		}
+		if s.usage != nil {
+			used, err := s.usage.GameInUse(ctx, q, slug, id)
+			if err != nil {
+				return err
+			}
+			if used {
+				return fmt.Errorf("%w: игра уже выпадала на колесе или доступна для выбора; её можно только исправить", ErrConflict)
+			}
+		}
+		_, err = q.DeleteGame(ctx, db.DeleteGameParams{ID: id, EventID: ev.ID})
+		return err
+	})
+}
+
+func cleanDescription(raw json.RawMessage, current *string) (*string, error) {
+	if raw == nil {
+		return current, nil
 	}
-	_, err = s.st.DeleteGame(ctx, db.DeleteGameParams{ID: id, EventID: ev.ID})
-	return err
+	var value *string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, invalid("описание должно быть текстом")
+	}
+	if value == nil {
+		return nil, nil
+	}
+	text := strings.TrimSpace(*value)
+	if strings.ContainsRune(text, 0) {
+		return nil, invalid("описание не должно содержать нулевой символ")
+	}
+	if utf8.RuneCountInString(text) > 1000 {
+		return nil, invalid("описание — не больше 1000 символов")
+	}
+	if text == "" {
+		return nil, nil
+	}
+	return &text, nil
 }
 
 // --- movies -------------------------------------------------------------------
+
+func MovieView(id int64, title string, addedBy int64, name string, year, ratingTenths *int32) api.Movie {
+	out := api.Movie{ID: id, Title: title, AddedBy: addedBy, AddedByName: name, Year: year}
+	if ratingTenths != nil {
+		rating := float64(*ratingTenths) / 10
+		out.Rating = &rating
+	}
+	return out
+}
+
+func movieMetadata(in api.MovieInput, current db.Movie) (year, rating *int32, err error) {
+	year, rating = current.Year, current.RatingTenths
+	if in.Year != nil {
+		if err := json.Unmarshal(in.Year, &year); err != nil || (year != nil && (*year < 1888 || *year > 2100)) {
+			return nil, nil, invalid("год фильма — целое число от 1888 до 2100")
+		}
+	}
+	if in.Rating != nil {
+		var number *float64
+		if err := json.Unmarshal(in.Rating, &number); err != nil {
+			return nil, nil, invalid("оценка фильма — от 1 до 10 с точностью до десятых")
+		}
+		rating = nil
+		if number != nil {
+			tenths := math.Round(*number * 10)
+			if *number < 1 || *number > 10 || float64(tenths)/10 != *number {
+				return nil, nil, invalid("оценка фильма — от 1 до 10 с точностью до десятых")
+			}
+			value := int32(tenths)
+			rating = &value
+		}
+	}
+	return year, rating, nil
+}
 
 func (s *Service) Movies(ctx context.Context, slug string) ([]api.Movie, error) {
 	ev, _, err := s.event(ctx, slug, nil)
@@ -326,7 +404,7 @@ func (s *Service) Movies(ctx context.Context, slug string) ([]api.Movie, error) 
 	}
 	out := make([]api.Movie, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, api.Movie{ID: r.ID, Title: r.Title, AddedBy: r.AddedBy, AddedByName: r.AddedByName})
+		out = append(out, MovieView(r.ID, r.Title, r.AddedBy, r.AddedByName, r.Year, r.RatingTenths))
 	}
 	return out, nil
 }
@@ -338,11 +416,15 @@ func (s *Service) AddMovie(ctx context.Context, u *auth.User, slug string, in ap
 		if err != nil {
 			return err
 		}
-		row, err := q.CreateMovie(ctx, db.CreateMovieParams{EventID: ev.ID, AddedBy: u.ID, Title: title})
+		year, rating, err := movieMetadata(in, db.Movie{})
 		if err != nil {
 			return err
 		}
-		result = api.Movie{ID: row.ID, Title: row.Title, AddedBy: row.AddedBy, AddedByName: u.Name}
+		row, err := q.CreateMovie(ctx, db.CreateMovieParams{EventID: ev.ID, AddedBy: u.ID, Title: title, Year: year, RatingTenths: rating})
+		if err != nil {
+			return err
+		}
+		result = MovieView(row.ID, row.Title, row.AddedBy, u.Name, row.Year, row.RatingTenths)
 		return nil
 	})
 	return result, err
@@ -365,7 +447,11 @@ func (s *Service) UpdateMovie(ctx context.Context, u *auth.User, slug string, id
 		if err != nil {
 			return err
 		}
-		row, err := q.UpdateMovie(ctx, db.UpdateMovieParams{ID: id, EventID: ev.ID, Title: title})
+		year, rating, err := movieMetadata(in, cur)
+		if err != nil {
+			return err
+		}
+		row, err := q.UpdateMovie(ctx, db.UpdateMovieParams{ID: id, EventID: ev.ID, Title: title, Year: year, RatingTenths: rating})
 		if err != nil {
 			return err
 		}
@@ -373,7 +459,7 @@ func (s *Service) UpdateMovie(ctx context.Context, u *auth.User, slug string, id
 		if err != nil {
 			return err
 		}
-		result = api.Movie{ID: row.ID, Title: row.Title, AddedBy: row.AddedBy, AddedByName: author.Name}
+		result = MovieView(row.ID, row.Title, row.AddedBy, author.Name, row.Year, row.RatingTenths)
 		return nil
 	})
 	return result, err

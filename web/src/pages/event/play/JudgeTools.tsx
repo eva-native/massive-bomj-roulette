@@ -51,14 +51,12 @@ export function EditPlaythrough({ slug, pt }: { slug: string; pt: PlaythroughVie
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (edit.isPending || hours === null) return
-    // TODO [MBR-MOCK]: EditPlaythroughRequest всё ещё включает proof; при правке времени и обзора сохраняем старую ссылку.
-    edit.mutate({ id: pt.id, hours, proof: pt.proof, review }, { onSuccess: () => setOpen(false) })
+    edit.mutate({ id: pt.id, hours, review }, { onSuccess: () => setOpen(false) })
   }
   return (
     <InlineEdit active onCancel={() => { if (!edit.isPending) setOpen(false) }}>
       <form onSubmit={submit} className="flex w-full flex-col gap-2">
         <DurationInput disabled={edit.isPending} label="Время" value={time} onChange={setTime} />
-        {pt.proof && <a className="touch-target text-xs text-link underline" href={pt.proof} target="_blank" rel="noreferrer">Ссылка из старого итога</a>}
         <Textarea disabled={edit.isPending} aria-label="Обзор" value={review} onChange={(e) => setReview(e.target.value)} />
         <ReviewCounter text={review} />
         <div className="flex gap-2">

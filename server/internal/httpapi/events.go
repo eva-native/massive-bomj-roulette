@@ -18,6 +18,7 @@ func (s *Server) routeEvents(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/events/{slug}/join", s.joinEvent)
 	mux.HandleFunc("POST /api/events/{slug}/invite", s.newInvite)
 	mux.HandleFunc("PATCH /api/events/{slug}/members/{userID}", s.updateMember)
+	mux.HandleFunc("PATCH /api/events/{slug}/members/me/profile", s.updateMemberProfile)
 	mux.HandleFunc("DELETE /api/events/{slug}/members/{userID}", s.removeMember)
 	mux.HandleFunc("GET /api/events/{slug}/items", s.listItems)
 
@@ -130,6 +131,18 @@ func (s *Server) updateMember(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.events.UpdateMember(r.Context(), user(r), r.PathValue("slug"), id, req)
 	respond(s, w, http.StatusOK, d, err)
+}
+
+func (s *Server) updateMemberProfile(w http.ResponseWriter, r *http.Request) {
+	if !requireLogin(w, r) {
+		return
+	}
+	var req api.UpdateMemberProfileRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	out, err := s.events.UpdateMemberProfile(r.Context(), user(r), r.PathValue("slug"), req)
+	respond(s, w, http.StatusOK, out, err)
 }
 
 func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) {

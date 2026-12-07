@@ -20,7 +20,7 @@ import { blankValue, waitingFirst } from '@/lib/itemState'
 import { timerKey, useLocalTimer } from '@/lib/localTimer'
 import { reviewTooLong } from '@/lib/review'
 import { showNotice } from '@/lib/notice'
-import { finishProof, ratingLabels, useReportMeta } from '@/mocks/mbrUiMocks'
+import { ratingLabels } from '@/lib/rating'
 import { useGameSubmissionAccess } from '../poolAccess'
 import { ItemCard } from './ItemCard'
 import { EditPlaythrough, UndoStep } from './JudgeTools'
@@ -117,7 +117,6 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
       resultRef.current?.focus()
     }
   }, [result])
-  const effectNames = onGame.filter(({ item }) => !item.blocked).map(({ item }) => item.name)
   const effects = (
     <section className="order-2 space-y-3 border-t border-base bg-[var(--bg-surface-2)] p-5">
       <header className="flex items-center justify-between gap-2">
@@ -172,7 +171,7 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
         {!!onGame.length && effects}
       </> : <>
         {currentGame?.rejected && <p role="status" className="text-sm text-danger">Судья отклонил итог{currentGame.rejectReason ? `: ${currentGame.rejectReason}` : ''}.{activePlay && ' Исправьте и отправьте снова.'}</p>}
-        {activePlay && turn?.current ? <PlayStep event={event} view={view} playthrough={currentGame} rating={catalogGame?.rating} stepId={turn.current.id} effects={effects} effectNames={effectNames} /> : <>
+        {activePlay && turn?.current ? <PlayStep event={event} view={view} playthrough={currentGame} rating={catalogGame?.rating} stepId={turn.current.id} effects={effects} /> : <>
           {currentGame && <PlayingPanel playthrough={currentGame} rating={catalogGame?.rating} timer={<OtherPlayTime slug={event.slug} playerId={view.player.id} active={active} />} effects={effects} />}
           {turn?.waiting && <TurnWaiting>{turn.waiting}</TurnWaiting>}
           {decision && <Card className="p-0"><JudgeDecision entry={decision} /></Card>}
@@ -194,7 +193,7 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
             canUse={canUse} compact count={count} hideHint={sharedHint !== null} />
         ))}</div>
       </section>
-      <History className="order-5" slug={event.slug} view={view} judgeSlug={isJudge && active ? event.slug : null} reviewSlug={reviewSlug} />
+      <History className="order-5" view={view} judgeSlug={isJudge && active ? event.slug : null} reviewSlug={reviewSlug} />
     </div>
   )
 }
@@ -371,11 +370,11 @@ function OtherPlayTime({ slug, playerId, active }: { slug: string; playerId: num
   return <PlayTime slug={slug} playerId={playerId} saved={active ? saved : { ...saved, canEdit: false }} timer={null} />
 }
 
-function PlayStep({ event, view, playthrough, rating, stepId, effects, effectNames }: {
-  event: EventDetail; view: PlayerView; playthrough: PlaythroughView; rating?: number; stepId: number; effects: ReactNode; effectNames: string[]
+function PlayStep({ event, view, playthrough, rating, stepId, effects }: {
+  event: EventDetail; view: PlayerView; playthrough: PlaythroughView; rating?: number; stepId: number; effects: ReactNode
 }) {
   const saved = usePlayTime(event.slug, view.player.id).data ?? nothingSaved
-  return <OwnPlay key={`${event.slug}:${playthrough.id}`} slug={event.slug} playerId={view.player.id} playthrough={playthrough} rating={rating} stepId={stepId} saved={saved} effects={effects} effectNames={effectNames} />
+  return <OwnPlay key={`${event.slug}:${playthrough.id}`} slug={event.slug} playerId={view.player.id} playthrough={playthrough} rating={rating} stepId={stepId} saved={saved} effects={effects} />
 }
 
 /** The player's own game: the timer, the sessions and the outcome form. */
@@ -387,7 +386,6 @@ function OwnPlay({
   stepId,
   saved,
   effects,
-  effectNames,
 }: {
   slug: string
   playerId: number
@@ -396,14 +394,12 @@ function OwnPlay({
   stepId: number
   saved: SavedPlayTime
   effects: ReactNode
-  effectNames: string[]
 }) {
   const timer = useLocalTimer(timerKey(slug, playthrough.id))
   const update = useUpdatePlayTime(slug, playerId)
   const finish = useFinish(slug)
   const saving = useIsMutating({ mutationKey: playKeys.playTime(slug, playerId), exact: true }) > 0
   const [reporting, setReporting] = useState(false)
-  const [, setReports] = useReportMeta(slug)
   const key = finishKey(slug, playthrough.id)
   const draft = useFinishDraft(key, playthrough.rejected ? playthrough.review : undefined)
   // Time still on the timer is saved before the outcome goes to the judge.
@@ -420,12 +416,11 @@ function OwnPlay({
           onPause={(ms) => { if (!Object.values(draft[0].time).some(Boolean)) draft[1]({ time: hoursToHMS(ms / 3600000) }) }} />
       } />
       <FinishForm draft={draft} totalMs={saved.totalMs + timer.ms} preview={playthrough.preview} error={finish.error ?? update.error} busy={saving || reporting}
-        onSubmit={async ({ outcome, hours, proof, review, rating }) => {
+        onSubmit={async ({ outcome, hours, review, rating }) => {
           setReporting(true)
           try {
             await saveTimer()
-            await finish.mutateAsync({ stepId, outcome, hours, proof: finishProof(proof), review })
-            setReports((previous) => ({ ...previous, [`${playerId}:${playthrough.id}`]: { rating, effects: effectNames } }))
+            await finish.mutateAsync({ stepId, playthroughId: playthrough.id, outcome, hours, review, rating })
             showNotice(`Отчёт по «${playthrough.game}» отправлен судье`, 'success')
           } finally { setReporting(false) }
         }} />
@@ -530,10 +525,9 @@ function FinishForm({
   preview: OutcomePreview | undefined
   busy?: boolean
   error?: Error | null
-  onSubmit: (outcome: { outcome: Outcome; hours: number; proof: string; review: string; rating: number }) => void | Promise<void>
+  onSubmit: (outcome: { outcome: Outcome; hours: number; review: string; rating?: number }) => void | Promise<void>
 }) {
-  // TODO [MBR-MOCK]: Оценка из черновика не передаётся в finish; нужен rating в FinishRequest и PlaythroughView.
-  const [{ outcome, time, proof, review, rating = 8 }, setDraft] = draft
+  const [{ outcome, time, review, rating }, setDraft] = draft
   const setOutcome = (outcome: Outcome) => setDraft({ outcome })
   const setTime = (time: HMS) => setDraft({ time })
   const [sending, setSending] = useState(false)
@@ -558,7 +552,7 @@ function FinishForm({
     }
     setSending(true)
     try {
-      await onSubmit({ outcome, hours, proof, review, rating })
+      await onSubmit({ outcome, hours, review, rating: outcome === 'tech' ? undefined : rating })
     } catch {
       // The mutation error stays visible and the draft is kept for another attempt.
     } finally {
@@ -587,17 +581,17 @@ function FinishForm({
             </Button>
           )}
         </div>
-        <fieldset className="min-w-0 space-y-2 lg:col-span-8">
+        {outcome !== 'tech' && <fieldset className="min-w-0 space-y-2 lg:col-span-8">
           <legend className="sr-only">Оценка игры</legend>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-sub"><span className="accent-warn">★</span> Оценка игры</span>
-            <span className="accent-tag rounded px-2 py-0.5 font-mono text-xs font-semibold" aria-live="polite">{rating} / 10 — {ratingLabels[rating - 1]}</span>
+            <span className="accent-tag rounded px-2 py-0.5 font-mono text-xs font-semibold" aria-live="polite">{rating === undefined ? 'Без оценки' : `${rating} / 10 — ${ratingLabels[rating - 1]}`}</span>
           </div>
           <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-10">
             {ratingLabels.map((label, index) => <button key={label} type="button" className="rating-btn surface-2 rounded-md py-2 font-mono text-xs text-sub hover:border-[var(--border-strong)]"
-              onClick={() => setDraft({ rating: index + 1 })} aria-pressed={rating === index + 1} aria-label={`${index + 1} — ${label}`}>{index + 1}</button>)}
+              onClick={() => setDraft({ rating: rating === index + 1 ? undefined : index + 1 })} aria-pressed={rating === index + 1} aria-label={`${index + 1} — ${label}`}>{index + 1}</button>)}
           </div>
-        </fieldset>
+        </fieldset>}
       </div>
       {hours === null && <p className="text-xs text-danger">Минуты и секунды — от 0 до 59.</p>}
       <Field
@@ -625,14 +619,13 @@ function FinishForm({
 
 const outcomeNames: Record<string, string> = { completed: 'Прошёл', dropped: 'Дропнул', tech: 'Тех. дроп' }
 
-function History({ view, slug, judgeSlug, reviewSlug, className }: {
-  view: PlayerView; slug: string; judgeSlug: string | null; reviewSlug: string | null; className?: string
+function History({ view, judgeSlug, reviewSlug, className }: {
+  view: PlayerView; judgeSlug: string | null; reviewSlug: string | null; className?: string
 }) {
   // The API keeps the current game outside history until the judge closes its turn.
   // Keep its submitted review in this list so it remains editable while waiting.
   const current = view.turn?.playthrough
   const history = current?.outcome ? [current, ...view.history] : view.history
-  const [reports] = useReportMeta(slug)
   const [filter, setFilter] = useState('')
   const shown = history.filter((pt) => !filter || pt.outcome === filter)
   return (
@@ -645,9 +638,8 @@ function History({ view, slug, judgeSlug, reviewSlug, className }: {
       {!shown.length && <p className="py-4 text-center text-xs text-sub">Записей с таким статусом пока нет.</p>}
       <ul className="space-y-3">
         {shown.map((pt) => {
-          const meta = reports[`${view.player.id}:${pt.id}`]
           return <HistoryRow key={pt.id} title={pt.game} cover={pt.coverUrl} outcome={pt.outcome} hours={pt.hours} points={pt.confirmed ? pt.points : undefined}
-            rating={meta?.rating} effects={meta?.effects} review={pt.review}>
+            rating={pt.rating ?? undefined} effects={pt.effects?.map((item) => item.blocked ? `${item.name} (заблокирован)` : item.name)} review={pt.review}>
             {!pt.confirmed && <Badge>ждёт судью</Badge>}
             {judgeSlug && <EditPlaythrough slug={judgeSlug} pt={pt} />}
             {reviewSlug && <EditReview slug={reviewSlug} pt={pt} />}

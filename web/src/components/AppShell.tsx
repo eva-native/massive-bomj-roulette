@@ -4,7 +4,6 @@ import { useEvent } from '@/api/events'
 import { usePlayer } from '@/api/play'
 import { useLogout, useMe } from '@/api/hooks'
 import { cn } from '@/lib/cn'
-import { useDisplayName } from '@/mocks/mbrUiMocks'
 import { plural } from '@/lib/plural'
 import { Button } from './Button'
 import { buttonClass } from './buttonClass'
@@ -21,7 +20,7 @@ export function AppShell() {
   const slug = useMatch('/e/:slug/*')?.params.slug
   const { data: event } = useEvent(slug ?? '', Boolean(slug))
   const { data: own } = usePlayer(slug ?? '', event?.me?.isParticipant ? me?.id : undefined)
-  const [nickname] = useDisplayName(slug ?? '', me?.id)
+  const nickname = event?.members.find((member) => member.userId === me?.id)?.displayName
   const [navSlot, setNavSlot] = useState<HTMLDivElement | null>(null)
 
   return (

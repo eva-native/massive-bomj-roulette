@@ -1,9 +1,11 @@
 package game
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -77,6 +79,33 @@ func play(t *testing.T, e *Engine, s *State, p PlayerID) {
 		if _, err := e.Spin(s, p, s.CurrentTurn(p).CurrentStep().ID); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestPreviewConfirmationPreservesTechnicalDropItems(t *testing.T) {
+	e, s := testEngine(t)
+	play(t, e, s, 1)
+	turn := s.CurrentTurn(1)
+	if err := e.FinishGame(s, 1, turn.CurrentStep().ID, OutcomeTech, 0); err != nil {
+		t.Fatal(err)
+	}
+	before, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := e.PreviewConfirmation(s, 3, turn.Playthrough)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := json.Marshal(s)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("preview mutated the technical drop: %v", err)
+	}
+	if err := e.ConfirmGame(s, 3, turn.Playthrough, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Score(s); !slices.Equal(got, preview) {
+		t.Fatalf("confirmation = %+v, preview = %+v", got, preview)
 	}
 }
 
@@ -197,14 +226,14 @@ func TestFinishGameValidation(t *testing.T) {
 		outcome Outcome
 		hours   float64
 	}{{"won", 1}, {OutcomeCompleted, 0}, {OutcomeDropped, -1}, {OutcomeCompleted, MaxHours + 1}, {OutcomeDropped, math.NaN()}, {OutcomeCompleted, math.Inf(1)}} {
-		if err := e.FinishGame(s, 1, step, c.outcome, c.hours, ""); !errors.Is(err, ErrBadInput) {
+		if err := e.FinishGame(s, 1, step, c.outcome, c.hours); !errors.Is(err, ErrBadInput) {
 			t.Errorf("%v: err = %v, want ErrBadInput", c, err)
 		}
 	}
-	if err := e.FinishGame(s, 2, step, OutcomeDropped, 0, ""); !errors.Is(err, ErrWrongStep) {
+	if err := e.FinishGame(s, 2, step, OutcomeDropped, 0); !errors.Is(err, ErrWrongStep) {
 		t.Errorf("another player's step: %v", err)
 	}
-	if err := e.FinishGame(s, 1, step, OutcomeDropped, 0, ""); err != nil {
+	if err := e.FinishGame(s, 1, step, OutcomeDropped, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.ConfirmGame(s, 3, s.Playthroughs[0].ID, true, ""); err != nil {
@@ -294,7 +323,7 @@ func TestRejectionReasonLifecycle(t *testing.T) {
 		e, s := testEngine(t)
 		play(t, e, s, 1)
 		step := s.CurrentTurn(1).CurrentStep().ID
-		if err := e.FinishGame(s, 1, step, OutcomeCompleted, 8, ""); err != nil {
+		if err := e.FinishGame(s, 1, step, OutcomeCompleted, 8); err != nil {
 			t.Fatal(err)
 		}
 		id := s.CurrentTurn(1).Playthrough
@@ -312,7 +341,7 @@ func TestRejectionReasonLifecycle(t *testing.T) {
 		if !pt.Rejected || pt.RejectReason != strings.TrimSpace(reason) {
 			t.Fatalf("rejection lost: %+v", pt)
 		}
-		if err := e.FinishGame(s, 1, step, OutcomeCompleted, 9, ""); err != nil {
+		if err := e.FinishGame(s, 1, step, OutcomeCompleted, 9); err != nil {
 			t.Fatal(err)
 		}
 		if pt.Rejected || pt.RejectReason != "" {

@@ -1,14 +1,18 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { finishKey, rememberSubmittedReview } from '@/lib/finishDraft'
-import { api } from './client'
+import { api, ApiError } from './client'
 import { eventKeys } from './events'
 import type {
   ActivityEntry,
+  ActivityStats,
+  ConfirmPlaythroughRequest,
   ConfirmRequest,
   EditPlaythroughRequest,
   EditReviewRequest,
   FinishRequest,
+  GrantItemRequest,
+  GrantItemResponse,
   LeaderboardRow,
   PlayTime,
   PlayTimeRequest,
@@ -22,6 +26,7 @@ export const playKeys = {
   leaderboard: (slug: string) => ['events', slug, 'leaderboard'] as const,
   queue: (slug: string) => ['events', slug, 'queue'] as const,
   activity: (slug: string) => ['events', slug, 'activity'] as const,
+  activityStats: (slug: string) => ['events', slug, 'activity-stats'] as const,
   playTime: (slug: string, id: number) => ['events', slug, 'playtime', id] as const,
 }
 
@@ -45,6 +50,67 @@ export function useQueue(slug: string, enabled: boolean) {
 
 export function useActivity(slug: string) {
   return useQuery({ queryKey: playKeys.activity(slug), queryFn: () => api<ActivityEntry[]>(`${base(slug)}/activity?limit=50`) })
+}
+
+const activityPageSize = 50
+
+type ActivityHead = { entries: ActivityEntry[]; hasOlder: boolean }
+
+function activityPage(slug: string, beforeId: number | undefined, signal: AbortSignal) {
+  return api<ActivityEntry[]>(
+    `${base(slug)}/activity?limit=${activityPageSize}${beforeId === undefined ? '' : `&beforeId=${beforeId}`}`,
+    { signal },
+  )
+}
+
+export function useActivityFeed(slug: string) {
+  const qc = useQueryClient()
+  const queryKey = ['events', slug, 'activity-head'] as const
+  const head = useQuery({
+    queryKey,
+    queryFn: async ({ signal }): Promise<ActivityHead> => {
+      let page = await activityPage(slug, undefined, signal)
+      const current = qc.getQueryData<ActivityHead>(queryKey)
+      if (current === undefined) return { entries: page, hasOlder: page.length === activityPageSize }
+      const newest = current.entries[0]?.id
+
+      // Fetch only the gap after the cached head, including after reconnects.
+      // Saved older pages remain anchored to the oldest entry in the head.
+      const added: ActivityEntry[] = []
+      for (;;) {
+        added.push(...page.filter((row) => newest === undefined || row.id > newest))
+        const oldest = page.at(-1)?.id
+        if (page.length < activityPageSize || oldest === undefined || (newest !== undefined && oldest <= newest)) break
+        page = await activityPage(slug, oldest, signal)
+      }
+      return added.length ? { ...current, entries: [...added, ...current.entries] } : current
+    },
+  })
+  const anchor = head.data?.entries.at(-1)?.id
+  const history = useInfiniteQuery({
+    queryKey: ['events', slug, 'activity-history', anchor],
+    // History is immutable and is fetched only by the earlier-events button.
+    enabled: false,
+    initialPageParam: anchor,
+    queryFn: ({ pageParam, signal }) => activityPage(slug, pageParam, signal),
+    getNextPageParam: (lastPage) => lastPage.length === activityPageSize ? lastPage.at(-1)?.id : undefined,
+  })
+  return {
+    entries: [...(head.data?.entries ?? []), ...(history.data?.pages.flat() ?? [])],
+    error: head.error ?? history.error,
+    isPending: head.isPending,
+    hasOlder: history.data ? history.hasNextPage : head.data?.hasOlder,
+    isFetchingOlder: history.isFetchingNextPage,
+    loadOlder: () => history.fetchNextPage({ cancelRefetch: false }),
+  }
+}
+
+export function useActivityStats(slug: string) {
+  return useQuery({
+    queryKey: playKeys.activityStats(slug),
+    queryFn: () => api<ActivityStats>(`${base(slug)}/activity/stats`),
+    refetchInterval: 60_000,
+  })
 }
 
 /** After any game action everything about the event may have changed. */
@@ -80,9 +146,11 @@ export function useChoose(slug: string) {
 }
 
 export function useFinish(slug: string) {
-  return usePlayerAction(slug, async ({ stepId, ...req }: FinishRequest & { stepId: number }) => {
+  return usePlayerAction(slug, async ({ stepId, playthroughId, ...req }: FinishRequest & { stepId: number; playthroughId: number }) => {
     const view = await api<PlayerView>(`${base(slug)}/steps/${stepId}/finish`, { method: 'POST', json: req })
-    if (view.turn?.playthrough) rememberSubmittedReview(finishKey(slug, view.turn.playthrough.id), req.review.trim())
+    if (!view.history.some((entry) => entry.id === playthroughId && entry.confirmed)) {
+      rememberSubmittedReview(finishKey(slug, playthroughId), req.review.trim())
+    }
     return view
   })
 }
@@ -104,9 +172,21 @@ export function useItemInput(slug: string) {
 }
 
 export function useConfirmGame(slug: string) {
-  return useEventAction(slug, ({ id, ...req }: ConfirmRequest & { id: number }) =>
-    api<void>(`${base(slug)}/playthroughs/${id}/confirm`, { method: 'POST', json: req }),
-  )
+  const refresh = useRefreshEvent(slug)
+  return useMutation({
+    mutationFn: ({ id, ...req }: ConfirmPlaythroughRequest & { id: number }) =>
+      api<void>(`${base(slug)}/playthroughs/${id}/confirm`, { method: 'POST', json: req }),
+    onSuccess: () => refresh(),
+    onError: (err) => { if (err instanceof ApiError && err.status === 409) void refresh() },
+  })
+}
+
+export function useGrantItem(slug: string) {
+  const refresh = useRefreshEvent(slug)
+  return useMutation({
+    mutationFn: (req: GrantItemRequest) => api<GrantItemResponse>(`${base(slug)}/grants`, { method: 'POST', json: req }),
+    onSuccess: () => { void refresh() },
+  })
 }
 
 export function useConfirmItem(slug: string) {

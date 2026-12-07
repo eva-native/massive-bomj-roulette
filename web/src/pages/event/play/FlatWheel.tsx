@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type CSSProperties } from 'react'
 import type { Sector } from '@/api/types.gen'
 import { slices } from '@/lib/wheel'
-import { useTheme } from '@/mocks/mbrUiMocks'
+import { useTheme } from '@/lib/displayPrefs'
 
 const radians = (degrees: number) => (degrees - 90) * Math.PI / 180
 

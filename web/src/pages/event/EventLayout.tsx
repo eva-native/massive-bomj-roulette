@@ -13,7 +13,6 @@ import { ProfileInitials, ProfileRoles } from '@/components/AppShell'
 import { RULES_URL } from '@/lib/links'
 import { needsAction } from '@/lib/itemState'
 import { useDisplayPref } from '@/lib/displayPrefs'
-import { useDisplayName } from '@/mocks/mbrUiMocks'
 import { timerKey, useTimerRunning } from '@/lib/localTimer'
 import { EventTabs } from './EventTabs'
 import type { EventContext } from './context'
@@ -35,7 +34,7 @@ export function EventLayout() {
   const invite = params.get('invite') ?? ''
   const stream = useEventStream(slug).status
   const [showBadge] = useDisplayPref('judgeBadge')
-  const [nickname] = useDisplayName(slug, me?.id)
+  const nickname = event.data?.members.find((member) => member.userId === me?.id)?.displayName
 
   const queue = useQueue(slug, Boolean(event.data?.me?.isJudge && event.data.status === 'active'))
   const own = usePlayer(slug, event.data?.me?.isParticipant ? me?.id : undefined)
@@ -55,8 +54,9 @@ export function EventLayout() {
   const active = board
     ? (Number(board.params.id) === me?.id && event.data?.me?.isParticipant ? 'play' : '')
     : location.pathname.slice(base.length).replace(/^\/|\/$/g, '')
+  const boardMember = event.data?.members.find((m) => m.userId === Number(board?.params.id))
   const pageName = board
-    ? event.data?.members.find((m) => m.userId === Number(board.params.id))?.name ?? 'Доска игрока'
+    ? boardMember?.displayName ?? boardMember?.name ?? 'Доска игрока'
     : pageLabels[active] ?? 'Ивент'
   const judgeCount = event.data?.status === 'active' ? queue.data?.length : undefined
   const title = `${pageName}${active === 'judge' && judgeCount ? ` (${judgeCount})` : ''} · ${event.data?.title ?? slug} · MBR`

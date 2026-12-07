@@ -233,3 +233,32 @@ func TestUndoSecondAlphabetKeepsFirstFilter(t *testing.T) {
 	sc.spin(a, "reflex")
 	sc.expectWheel(a, "Ant", "Apricot")
 }
+
+func TestLuckyWheelRecoveryKeepsBothAlphabetRestrictions(t *testing.T) {
+	sc := newScenario(t)
+	a := sc.player("Алиса")
+	sc.addGame("Apple", 4, 80, 2015, a)
+	sc.addGame("Ant", 4, 80, 2015, a)
+	apricot := sc.addGame("Apricot", 4, 80, 2015, a)
+	sc.addGame("Boat", 4, 80, 2015, a)
+	sc.spin(a, "alphabet")
+	first := sc.item(a, "alphabet").ID
+	spinItems(sc, a, "alphabet", "lucky_wheel")
+	sc.spin(a, "Apple")
+	if err := sc.e.Use(sc.s, a, first); err != nil {
+		t.Fatal(err)
+	}
+	sc.spin(a, "Ant")
+	sc.mustUse(a, "alphabet")
+	sc.mustUse(a, "lucky_wheel")
+	sc.expectSteps(a, game.StepChooseGame, game.StepPlay)
+	sc.s.Games = slices.DeleteFunc(sc.s.Games, func(g *game.Game) bool { return g.ID == apricot.ID })
+	arrow := sc.addGame("Arrow", 4, 80, 2015, a)
+	sc.roundTrip()
+
+	options := sc.e.GameChoiceOptions(sc.s, sc.s.CurrentTurn(a), sc.step(a))
+	if !slices.Equal(options, []int64{arrow.ID}) {
+		t.Fatalf("recovered options = %v, want only Arrow (%d)", options, arrow.ID)
+	}
+	sc.choose(a, arrow.ID)
+}

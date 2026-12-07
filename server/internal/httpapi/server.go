@@ -52,6 +52,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/health", s.health)
 	api.HandleFunc("GET /api/config", s.appConfig)
 	api.HandleFunc("GET /api/me", s.me)
+	api.HandleFunc("GET /api/me/preferences", s.getPreferences)
+	api.HandleFunc("PATCH /api/me/preferences", s.patchPreferences)
 	s.routeEvents(api)
 	s.routePlay(api)
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +100,30 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toMe(u))
+}
+
+func (s *Server) getPreferences(w http.ResponseWriter, r *http.Request) {
+	if !requireLogin(w, r) {
+		return
+	}
+	out, err := s.auth.Preferences(r.Context(), user(r).ID)
+	respond(s, w, http.StatusOK, out, err)
+}
+
+func (s *Server) patchPreferences(w http.ResponseWriter, r *http.Request) {
+	if !requireLogin(w, r) {
+		return
+	}
+	var patch api.PreferencesPatch
+	if !decodeJSON(w, r, &patch) {
+		return
+	}
+	out, err := s.auth.PatchPreferences(r.Context(), user(r).ID, patch)
+	if errors.Is(err, auth.ErrInvalidTheme) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	respond(s, w, http.StatusOK, out, err)
 }
 
 func (s *Server) devLogin(w http.ResponseWriter, r *http.Request) {

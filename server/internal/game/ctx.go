@@ -394,18 +394,19 @@ func (c *Ctx) MatchingAlternatives() []int64 {
 	if sp == nil || sp.Voided {
 		return nil
 	}
-	initial := func(title string) rune {
-		ch, _ := utf8.DecodeRuneInString(strings.TrimSpace(title))
-		return unicode.ToLower(ch)
-	}
-	first := initial(sp.Picked().Label)
+	first := gameTitleInitial(sp.Picked().Label)
 	var ids []int64
 	for _, sec := range sp.Sectors {
-		if sec.ID != sp.Picked().ID && initial(sec.Label) == first && c.r.s.Game(sec.ID) != nil {
+		if sec.ID != sp.Picked().ID && gameTitleInitial(sec.Label) == first && c.r.s.Game(sec.ID) != nil {
 			ids = append(ids, sec.ID)
 		}
 	}
 	return ids
+}
+
+func gameTitleInitial(title string) rune {
+	ch, _ := utf8.DecodeRuneInString(strings.TrimSpace(title))
+	return unicode.ToLower(ch)
 }
 
 func (u *UseOps) RedoWithGames(ids []int64) error {

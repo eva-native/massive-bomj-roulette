@@ -11,6 +11,7 @@ const spinEntry = (id: number, label: string): ActivityEntry => ({
   kind: 'spin',
   message: `Алиса крутит колесо игр: ${label}`,
   actorName: 'Алиса',
+  actorUserId: 2, targetUserId: 2, outcome: null, pointsDelta: 0,
   createdAt: '2026-10-19T10:00:00Z',
   spin: { player: 'Алиса', wheel: { kind: 'games', sectors: [{ label: 'GTA', weight: 1, kind: '', defId: '' }, { label: label, weight: 1, kind: '', defId: '' }] }, result: 1, label },
 })

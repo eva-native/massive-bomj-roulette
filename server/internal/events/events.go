@@ -62,7 +62,9 @@ type Service struct {
 // GameUsage tells whether a game was already spun or played; such games
 // cannot be deleted without breaking the history.
 type GameUsage interface {
-	GameInUse(ctx context.Context, slug string, gameID int64) (bool, error)
+	GameInUse(ctx context.Context, q *db.Queries, slug string, gameID int64) (bool, error)
+	TrackPoints(ctx context.Context, q *db.Queries, slug string, actor *auth.User) (func(kind, message string) error, error)
+	PublishUpdate(eventID int64)
 }
 
 func New(st *store.Store, cat *game.Catalog) *Service {
@@ -92,11 +94,11 @@ func (s *Service) event(ctx context.Context, slug string, u *auth.User) (db.Even
 }
 
 // judgeEvent loads an active event for a judge's administrative action.
-func (s *Service) judgeEvent(ctx context.Context, slug string, u *auth.User) (db.Event, error) {
+func judgeEvent(ctx context.Context, q *db.Queries, slug string, u *auth.User) (db.Event, error) {
 	if u == nil {
 		return db.Event{}, ErrUnauthenticated
 	}
-	ev, m, err := s.event(ctx, slug, u)
+	ev, m, err := lockedMembership(ctx, q, slug, u)
 	if err != nil {
 		return db.Event{}, err
 	}
@@ -107,6 +109,35 @@ func (s *Service) judgeEvent(ctx context.Context, slug string, u *auth.User) (db
 		return db.Event{}, fmt.Errorf("%w: ивент завершён", ErrConflict)
 	}
 	return ev, nil
+}
+
+// lockedMembership uses the same event row lock as pool and play mutations.
+func lockedMembership(ctx context.Context, q *db.Queries, slug string, u *auth.User) (db.Event, db.EventMember, error) {
+	ev, err := q.GetEventForGameSubmission(ctx, slug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Event{}, db.EventMember{}, ErrNotFound
+	}
+	if err != nil {
+		return db.Event{}, db.EventMember{}, err
+	}
+	member, err := q.GetMember(ctx, db.GetMemberParams{EventID: ev.ID, UserID: u.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return ev, member, err
+}
+
+func (s *Service) publishUpdate(eventID int64) {
+	if s.usage != nil {
+		s.usage.PublishUpdate(eventID)
+	}
+}
+
+func (s *Service) trackPoints(ctx context.Context, q *db.Queries, slug string, u *auth.User) (func(string, string) error, error) {
+	if s.usage == nil {
+		return func(string, string) error { return nil }, nil
+	}
+	return s.usage.TrackPoints(ctx, q, slug, u)
 }
 
 // --- events -------------------------------------------------------------------
@@ -188,7 +219,7 @@ func (s *Service) Get(ctx context.Context, slug string, u *auth.User) (api.Event
 	d := api.EventDetail{Slug: ev.Slug, Title: ev.Title, Status: ev.Status, Settings: settings, Members: []api.Member{}}
 	for _, r := range rows {
 		d.Members = append(d.Members, api.Member{
-			UserID: r.UserID, Name: r.Name, AvatarURL: r.AvatarURL, IsParticipant: r.IsParticipant, IsJudge: r.IsJudge,
+			UserID: r.UserID, Name: r.Name, AvatarURL: r.AvatarURL, IsParticipant: r.IsParticipant, IsJudge: r.IsJudge, DisplayName: r.DisplayName,
 		})
 	}
 	// A member without roles is shown in the list but acts as a visitor.
@@ -200,37 +231,54 @@ func (s *Service) Get(ctx context.Context, slug string, u *auth.User) (api.Event
 
 // Update changes the title and/or settings. Judges only.
 func (s *Service) Update(ctx context.Context, u *auth.User, slug string, req api.UpdateEventRequest) (api.EventDetail, error) {
-	ev, err := s.judgeEvent(ctx, slug, u)
-	if err != nil {
-		return api.EventDetail{}, err
-	}
-	title := ev.Title
-	if req.Title != nil {
-		if title, err = cleanTitle(*req.Title, maxTitleLen); err != nil {
-			return api.EventDetail{}, err
+	var eventID int64
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		ev, err := judgeEvent(ctx, q, slug, u)
+		if err != nil {
+			return err
 		}
-	}
-	settings := ev.Settings
-	if req.Settings != nil {
+		eventID = ev.ID
+		title, settings := ev.Title, ev.Settings
+		if req.Title != nil {
+			if title, err = cleanTitle(*req.Title, maxTitleLen); err != nil {
+				return err
+			}
+		}
+		if req.Settings == nil {
+			_, err := q.UpdateEvent(ctx, db.UpdateEventParams{ID: ev.ID, Title: title, Settings: settings})
+			return err
+		}
 		clean, err := s.cleanSettings(*req.Settings)
 		if err != nil {
-			return api.EventDetail{}, err
+			return err
 		}
-		// The invite code is the server's: keep it, make one when needed.
 		cur, err := decodeSettings(ev.Settings)
 		if err != nil {
-			return api.EventDetail{}, err
+			return err
 		}
-		if clean.InviteCode = cur.InviteCode; clean.InviteOnly && clean.InviteCode == "" {
+		if clean.JournalTimeZone == "" {
+			clean.JournalTimeZone = cur.JournalTimeZone
+		}
+		clean.InviteCode = cur.InviteCode
+		if clean.InviteOnly && clean.InviteCode == "" {
 			clean.InviteCode = rand.Text()
 		}
 		if settings, err = json.Marshal(clean); err != nil {
-			return api.EventDetail{}, err
+			return err
 		}
-	}
-	if _, err := s.st.UpdateEvent(ctx, db.UpdateEventParams{ID: ev.ID, Title: title, Settings: settings}); err != nil {
+		journal, err := s.trackPoints(ctx, q, slug, u)
+		if err != nil {
+			return err
+		}
+		if _, err := q.UpdateEvent(ctx, db.UpdateEventParams{ID: ev.ID, Title: title, Settings: settings}); err != nil {
+			return err
+		}
+		return journal("settings", "Судья изменяет настройки: очки пересчитаны")
+	})
+	if err != nil {
 		return api.EventDetail{}, err
 	}
+	s.publishUpdate(eventID)
 	return s.Get(ctx, slug, u)
 }
 
@@ -241,22 +289,26 @@ func (s *Service) Join(ctx context.Context, u *auth.User, slug, invite string) (
 	if u == nil {
 		return api.EventDetail{}, ErrUnauthenticated
 	}
-	ev, m, err := s.event(ctx, slug, u)
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		ev, m, err := lockedMembership(ctx, q, slug, u)
+		if err != nil {
+			return err
+		}
+		if ev.Status != StatusActive {
+			return fmt.Errorf("%w: ивент завершён", ErrConflict)
+		}
+		settings, err := decodeSettings(ev.Settings)
+		if err != nil {
+			return err
+		}
+		if settings.InviteOnly && m.EventID == 0 && !u.IsAdmin &&
+			subtle.ConstantTimeCompare([]byte(invite), []byte(settings.InviteCode)) != 1 {
+			return fmt.Errorf("%w: в этот ивент вступают по ссылке-приглашению", ErrForbidden)
+		}
+		_, err = q.UpsertMember(ctx, db.UpsertMemberParams{EventID: ev.ID, UserID: u.ID, IsParticipant: true})
+		return err
+	})
 	if err != nil {
-		return api.EventDetail{}, err
-	}
-	if ev.Status != StatusActive {
-		return api.EventDetail{}, fmt.Errorf("%w: ивент завершён", ErrConflict)
-	}
-	settings, err := decodeSettings(ev.Settings)
-	if err != nil {
-		return api.EventDetail{}, err
-	}
-	if settings.InviteOnly && m.EventID == 0 && !u.IsAdmin &&
-		subtle.ConstantTimeCompare([]byte(invite), []byte(settings.InviteCode)) != 1 {
-		return api.EventDetail{}, fmt.Errorf("%w: в этот ивент вступают по ссылке-приглашению", ErrForbidden)
-	}
-	if _, err := s.st.UpsertMember(ctx, db.UpsertMemberParams{EventID: ev.ID, UserID: u.ID, IsParticipant: true}); err != nil {
 		return api.EventDetail{}, err
 	}
 	return s.Get(ctx, slug, u)
@@ -264,20 +316,24 @@ func (s *Service) Join(ctx context.Context, u *auth.User, slug, invite string) (
 
 // NewInvite replaces the invite code, so an old link stops working. Judges only.
 func (s *Service) NewInvite(ctx context.Context, u *auth.User, slug string) (api.EventDetail, error) {
-	ev, err := s.judgeEvent(ctx, slug, u)
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		ev, err := judgeEvent(ctx, q, slug, u)
+		if err != nil {
+			return err
+		}
+		settings, err := decodeSettings(ev.Settings)
+		if err != nil {
+			return err
+		}
+		settings.InviteCode = rand.Text()
+		raw, err := json.Marshal(settings)
+		if err != nil {
+			return err
+		}
+		_, err = q.UpdateEvent(ctx, db.UpdateEventParams{ID: ev.ID, Title: ev.Title, Settings: raw})
+		return err
+	})
 	if err != nil {
-		return api.EventDetail{}, err
-	}
-	settings, err := decodeSettings(ev.Settings)
-	if err != nil {
-		return api.EventDetail{}, err
-	}
-	settings.InviteCode = rand.Text()
-	raw, err := json.Marshal(settings)
-	if err != nil {
-		return api.EventDetail{}, err
-	}
-	if _, err := s.st.UpdateEvent(ctx, db.UpdateEventParams{ID: ev.ID, Title: ev.Title, Settings: raw}); err != nil {
 		return api.EventDetail{}, err
 	}
 	return s.Get(ctx, slug, u)
@@ -287,11 +343,11 @@ func (s *Service) NewInvite(ctx context.Context, u *auth.User, slug string) (api
 // event but neither plays nor judges. The last judge cannot lose the role.
 // Judges only.
 func (s *Service) UpdateMember(ctx context.Context, u *auth.User, slug string, userID int64, req api.UpdateMemberRequest) (api.EventDetail, error) {
-	ev, err := s.judgeEvent(ctx, slug, u)
-	if err != nil {
-		return api.EventDetail{}, err
-	}
-	err = s.inTx(ctx, func(q *db.Queries) error {
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		ev, err := judgeEvent(ctx, q, slug, u)
+		if err != nil {
+			return err
+		}
 		m, err := q.GetMember(ctx, db.GetMemberParams{EventID: ev.ID, UserID: userID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -322,11 +378,11 @@ func (s *Service) UpdateMember(ctx context.Context, u *auth.User, slug string, u
 
 // RemoveMember removes a member from the event. Judges only.
 func (s *Service) RemoveMember(ctx context.Context, u *auth.User, slug string, userID int64) (api.EventDetail, error) {
-	ev, err := s.judgeEvent(ctx, slug, u)
-	if err != nil {
-		return api.EventDetail{}, err
-	}
-	err = s.inTx(ctx, func(q *db.Queries) error {
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		ev, err := judgeEvent(ctx, q, slug, u)
+		if err != nil {
+			return err
+		}
 		m, err := q.GetMember(ctx, db.GetMemberParams{EventID: ev.ID, UserID: userID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -378,6 +434,7 @@ func (s *Service) Items(ctx context.Context, slug string) ([]api.ItemDef, error)
 		item := api.ItemDef{
 			ID: d.ID, Name: d.Name, Concept: d.Concept, Kind: string(d.Kind),
 			DefaultWeight: d.Weight, Weight: w, Enabled: !slices.Contains(settings.Disabled, d.ID),
+			Grantable:    game.GrantableBonus(d.ID) && w > 0 && !slices.Contains(settings.Disabled, d.ID),
 			SpecialGames: []api.SpecialGame{},
 		}
 		for _, sg := range d.SpecialGames {
@@ -420,6 +477,9 @@ func decodeSettings(raw []byte) (api.EventSettings, error) {
 	if st.Icons == nil {
 		st.Icons = map[string]string{}
 	}
+	if st.JournalTimeZone == "" {
+		st.JournalTimeZone = api.DefaultJournalTimeZone
+	}
 	return st, nil
 }
 
@@ -444,6 +504,12 @@ func (s *Service) cleanSettings(in api.EventSettings) (api.EventSettings, error)
 		GameSubmissionDeadline: in.GameSubmissionDeadline,
 		InviteOnly:             in.InviteOnly,
 		Icons:                  map[string]string{},
+	}
+	out.JournalTimeZone = strings.TrimSpace(in.JournalTimeZone)
+	if out.JournalTimeZone != "" {
+		if _, err := JournalLocation(out.JournalTimeZone); err != nil {
+			return out, err
+		}
 	}
 	for id, link := range in.Icons {
 		d := s.cat.Def(id)

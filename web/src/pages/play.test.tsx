@@ -74,7 +74,7 @@ async function joinAs(backend: ReturnType<typeof setup>, me: Me) {
 }
 
 describe('editing own reviews', () => {
-  const history = (): PlayerView['history'] => [{ id: 70, gameId: 5, game: 'GTA', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: 'completed', hours: 25, proof: '', review: 'Первый обзор', confirmed: true, points: 44, timerMs: 0 }]
+  const history = (): PlayerView['history'] => [{ id: 70, gameId: 5, game: 'GTA', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: 'completed', hours: 25, rating: null, effects: null, review: 'Первый обзор', confirmed: true, points: 44, timerMs: 0 }]
 
   const reviewBoard = (state: 'history' | 'waiting', review = 'Первый обзор'): PlayerView => {
     const pt = { ...history()[0]!, review, confirmed: state === 'history' }
@@ -148,7 +148,7 @@ describe('editing own reviews', () => {
       await user.click(screen.getByRole('button', { name: 'Сохранить' }))
       await screen.findByText('Сохранённая правка')
     }
-    const pt = { ...current.turn!.playthrough!, outcome: '', hours: 0, proof: '', review: 'Сохранённая правка', rejected: true }
+    const pt = { ...current.turn!.playthrough!, outcome: '', hours: 0, review: 'Сохранённая правка', rejected: true }
     current = view(turn([step(13, 'play')], { playthrough: pt }))
     await act(() => queryClient.invalidateQueries({ queryKey: playKeys.player('lbr', alice.id) }))
     const field = await screen.findByRole('textbox', { name: 'Обзор' })
@@ -161,7 +161,7 @@ describe('editing own reviews', () => {
     expect(await screen.findByRole('textbox', { name: 'Обзор' })).toHaveValue('Сохранённая правка и новый черновик')
     await user.click(screen.getByRole('button', { name: 'Отправить судье' }))
     await screen.findByText('Итог ждёт подтверждения судьи')
-    expect(backend.requests.find((r) => r.url.endsWith('/finish'))?.body).toEqual({ outcome: 'completed', hours: 25, proof: 'https://proof.test', review: 'Сохранённая правка и новый черновик' })
+    expect(backend.requests.find((r) => r.url.endsWith('/finish'))?.body).toEqual({ outcome: 'completed', hours: 25, review: 'Сохранённая правка и новый черновик' })
     // A second rejection can return to the same review used as the first baseline.
     current = view(turn([step(13, 'play')], { playthrough: pt }))
     await act(() => queryClient.invalidateQueries({ queryKey: playKeys.player('lbr', alice.id) }))
@@ -385,7 +385,7 @@ describe('my turn', () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
     const playing = turn([step(11, 'spin_items', { done: true }), step(12, 'spin_game', { done: true }), step(13, 'play')], {
-      playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, proof: '', review: '', confirmed: false, points: 0, timerMs: 0 },
+      playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, rating: null, effects: null, review: '', confirmed: false, points: 0, timerMs: 0 },
       items: [opaaa],
     })
     backend.on('GET', /\/players\/2$/, () => view(playing, { pocket: [{ ...opaaa, id: 51, name: 'Парашют', kind: 'bonus', placement: 'pocket' }] }))
@@ -420,7 +420,7 @@ describe('my turn', () => {
     let current = before
     backend.on('GET', /\/players\/2$/, () => current)
     const after = view(turn([step(12, 'spin_game', { done: true, result: 'Зачётная игра' }), step(13, 'play')], {
-      playthrough: { id: 70, gameId: 5, game: 'Зачётная игра', hltbHours: 6, basePoints: 10, coverUrl: '', outcome: '', hours: 0, proof: '', review: '', confirmed: false, points: 0, timerMs: 0 },
+      playthrough: { id: 70, gameId: 5, game: 'Зачётная игра', hltbHours: 6, basePoints: 10, coverUrl: '', outcome: '', hours: 0, rating: null, effects: null, review: '', confirmed: false, points: 0, timerMs: 0 },
     }), { pocket: [{ ...opaaa, id: 51, defId: 'reroll', name: 'Реролл', kind: 'bonus', placement: 'pocket', useLabel: 'Перекрутить', canUse: true }] })
     backend.on('POST', /\/steps\/12\/spin$/, () => ({ wheel, result: 0, label: 'Зачётная игра', view: current = after }))
     backend.on('POST', /\/items\/51\/use$/, () => (current = before))
@@ -450,7 +450,7 @@ describe('my turn', () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
     const playing = turn([step(11, 'spin_items', { done: true }), step(12, 'spin_game', { done: true }), step(13, 'play')], {
-      playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, proof: '', review: '', confirmed: false, points: 0, timerMs: 0, preview: { dropped: -19, completedAtHltb: 44 } },
+      playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, rating: null, effects: null, review: '', confirmed: false, points: 0, timerMs: 0, preview: { dropped: -19, completedAtHltb: 44 } },
     })
     let current = view(playing)
     backend.on('GET', /\/players\/2$/, () => current)
@@ -495,13 +495,13 @@ describe('my turn', () => {
 
     expect(await screen.findByText('Итог ждёт подтверждения судьи')).toHaveFocus()
     const post = backend.requests.find((r) => r.url.endsWith('/finish'))
-    expect(post?.body).toEqual({ outcome: 'completed', hours: 25.5, proof: '', review: 'Классика' })
+    expect(post?.body).toEqual({ outcome: 'completed', hours: 25.5, review: 'Классика', rating: 9 })
   })
 
   it('keeps the outcome form through a rejection, until the judge confirms', async () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
-    const pt = { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, proof: '', review: '', confirmed: false, points: 0, timerMs: 0 }
+    const pt = { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, rating: null, effects: null, review: '', confirmed: false, points: 0, timerMs: 0 }
     const playing = turn([step(11, 'spin_items', { done: true }), step(12, 'spin_game', { done: true }), step(13, 'play')], { playthrough: pt })
     let current = view(playing)
     backend.on('GET', /\/players\/2$/, () => current)
@@ -536,7 +536,7 @@ describe('my turn', () => {
     backend.addEvent('other', 'Другой ивент', judge)
     await backend.fetch('/api/events/other/join', { method: 'POST' })
     const playing = turn([step(13, 'play')], {
-      playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, proof: '', review: '', confirmed: false, points: 0, timerMs: 0 },
+      playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, rating: null, effects: null, review: '', confirmed: false, points: 0, timerMs: 0 },
     })
     backend.on('GET', /\/players\/2$/, () => view(playing))
     vi.stubGlobal('fetch', backend.fetch)
@@ -560,8 +560,8 @@ describe('my turn', () => {
     expect(screen.queryByLabelText(/Доказательство/)).not.toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'Дропнул' })).toBeChecked()
     expect(screen.getByRole('timer')).toHaveTextContent('2:00:00')
-    for (const [slug, draft] of Object.entries(drafts)) {
-      expect(JSON.parse(localStorage.getItem(`mbr:finish:${slug}:70`)!)).toEqual(draft)
+    for (const [slug, { outcome, time, review }] of Object.entries(drafts)) {
+      expect(JSON.parse(localStorage.getItem(`mbr:finish:${slug}:70`)!)).toEqual({ outcome, time, review })
     }
     await act(() => router.navigate('/e/lbr/play'))
     expect(await screen.findByRole('textbox', { name: 'Обзор' })).toHaveValue('Обзор А')
@@ -572,7 +572,7 @@ describe('my turn', () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
     const playing = turn([step(11, 'spin_items', { done: true }), step(12, 'spin_game', { done: true }), step(13, 'play')], {
-      playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, proof: '', review: '', confirmed: false, points: 0, timerMs: 0, preview: { dropped: -19, completedAtHltb: 44 } },
+      playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, rating: null, effects: null, review: '', confirmed: false, points: 0, timerMs: 0, preview: { dropped: -19, completedAtHltb: 44 } },
     })
     let current = view(playing)
     backend.on('GET', /\/players\/2$/, () => current)
@@ -605,7 +605,7 @@ describe('my turn', () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
     const playing = turn([step(11, 'spin_items', { done: true }), step(12, 'spin_game', { done: true }), step(13, 'play')], {
-      playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, proof: '', review: '', confirmed: false, points: 0, timerMs: 0 },
+      playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, rating: null, effects: null, review: '', confirmed: false, points: 0, timerMs: 0 },
     })
     backend.on('GET', /\/players\/2$/, () => view(playing))
     let saved: PlayTime = { playthrough: 70, totalMs: 3600_000, canEdit: true }
@@ -719,7 +719,7 @@ describe('my turn', () => {
 })
 
 describe('judge queue', () => {
-  it('confirms a finished game', async () => {
+  it('confirms a finished game with a server preview and a zero-point override', async () => {
     const backend = setup(judge)
     backend.setMe(judge)
     const entry: QueueEntry = {
@@ -727,9 +727,11 @@ describe('judge queue', () => {
       id: 70,
       player: { id: 2, name: 'Алиса', avatarUrl: '' },
       title: 'GTA San Andreas',
-      playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: 'completed', hours: 25, proof: 'https://imgur.com/x', review: '', confirmed: false, points: 0, timerMs: 0 },
+      playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: 'completed', hours: 25, rating: 9, effects: [], review: '', confirmed: false, points: 0, timerMs: 0 },
       item: null,
       game: 'GTA San Andreas',
+      scorePreview: { playthroughPoints: 49, playerPointsDelta: 45 },
+      revision: 12,
     }
     let queue = [entry]
     backend.on('GET', /\/queue$/, () => queue)
@@ -742,11 +744,15 @@ describe('judge queue', () => {
     renderApp('/e/lbr/judge')
 
     const card = (await screen.findByText(/прошёл · 25 ч/)).closest('article')!
-    expect(within(card).getByRole('link', { name: 'https://imgur.com/x' })).toBeInTheDocument()
+    expect(within(card).getByText(/★ 9\/10/)).toBeInTheDocument()
+    expect(within(card).getByText(/за игру 49 очк. · изменение общего счёта \+45/)).toBeInTheDocument()
+    await user.type(within(card).getByLabelText('Очки за игру по решению судьи'), '0')
+    expect(within(card).getByRole('button', { name: 'Подтвердить' })).toBeDisabled()
+    await user.type(within(card).getByLabelText('Причина поправки'), 'Решение судьи')
     await user.click(within(card).getByRole('button', { name: 'Подтвердить' }))
 
     expect(await screen.findByText('Очередь заявок пуста.')).toBeInTheDocument()
-    expect(backend.requests.find((r) => r.url.endsWith('/confirm'))?.body).toEqual({ accept: true })
+    expect(backend.requests.find((r) => r.url.endsWith('/confirm'))?.body).toEqual({ accept: true, revision: 12, pointsOverride: 0, reason: 'Решение судьи' })
   })
 })
 
@@ -1005,7 +1011,7 @@ describe('rule text', () => {
 describe('judge decisions', () => {
   const gameEntry = (): QueueEntry => ({
     kind: 'playthrough', id: 70, player: { id: 2, name: 'Алиса', avatarUrl: '' }, title: 'GTA San Andreas', game: 'GTA San Andreas', item: null,
-    playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: 'completed', hours: 25, proof: '', review: 'Хорошая игра', confirmed: false, points: 0, timerMs: 20 * 3600000 },
+    playthrough: { id: 70, gameId: 5, game: 'GTA San Andreas', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: 'completed', hours: 25, rating: null, effects: null, review: 'Хорошая игра', confirmed: false, points: 0, timerMs: 20 * 3600000 },
   })
 
   it('resets the inline rejection draft when switching player boards', async () => {
@@ -1204,7 +1210,7 @@ it('focuses the time editor and returns to its trigger on Escape', async () => {
   const backend = setup(alice)
   await joinAs(backend, alice)
   backend.on('GET', /\/players\/2$/, () => view(turn([step(13, 'play')], {
-    playthrough: { id: 70, gameId: 5, game: 'GTA', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, proof: '', review: '', confirmed: false, points: 0, timerMs: 0 },
+    playthrough: { id: 70, gameId: 5, game: 'GTA', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, rating: null, effects: null, review: '', confirmed: false, points: 0, timerMs: 0 },
   })))
   vi.stubGlobal('fetch', backend.fetch)
   const user = userEvent.setup()
@@ -1238,7 +1244,7 @@ it('warns about blocked timer storage on the board', async () => {
   const backend = setup(alice)
   await joinAs(backend, alice)
   backend.on('GET', /\/players\/2$/, () => view(turn([step(13, 'play')], {
-    playthrough: { id: 70, gameId: 5, game: 'GTA', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, proof: '', review: '', confirmed: false, points: 0, timerMs: 0 },
+    playthrough: { id: 70, gameId: 5, game: 'GTA', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, rating: null, effects: null, review: '', confirmed: false, points: 0, timerMs: 0 },
   })))
   vi.stubGlobal('fetch', backend.fetch)
   const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('blocked') })
@@ -1257,7 +1263,7 @@ it('keeps focus on the waiting notice when a playing judge receives their own de
   const backend = setup(judge)
   await joinAs(backend, judge)
   await backend.fetch('/api/events/lbr/join', { method: 'POST' })
-  const pt = { id: 70, gameId: 5, game: 'GTA', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, proof: '', review: '', confirmed: false, points: 0, timerMs: 0 }
+  const pt = { id: 70, gameId: 5, game: 'GTA', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: '', hours: 0, rating: null, effects: null, review: '', confirmed: false, points: 0, timerMs: 0 }
   const playing = turn([step(13, 'play')], { playthrough: pt })
   const player = { id: 1, name: 'Судья', avatarUrl: '' }
   let current = view(playing, { player })

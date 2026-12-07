@@ -1,30 +1,29 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { useActivity, useLeaderboard } from '@/api/play'
+import { useActivityStats, useLeaderboard } from '@/api/play'
+import { DefaultJournalTimeZone } from '@/api/types.gen'
 import { ErrorText, Input, Loading } from '@/components/ui'
 import { playerPath } from '@/lib/paths'
 import { useDisplayPref } from '@/lib/displayPrefs'
-import { averageRating, isToday, useReportMeta } from '@/mocks/mbrUiMocks'
 import { useEventContext } from './context'
 import { EventFeed } from './EventFeed'
 
 export function BoardTab() {
   const { event } = useEventContext()
   const board = useLeaderboard(event.slug)
-  const activity = useActivity(event.slug)
+  const activity = useActivityStats(event.slug)
+  const journalTimeZone = activity.data?.timeZone ?? event.settings.journalTimeZone ?? DefaultJournalTimeZone
   const [query, setQuery] = useState('')
-  const [sort, setSort] = useState<'points' | 'completed' | 'rating'>('points')
+  const [sort, setSort] = useState<'points' | 'completed' | 'averageRating'>('points')
   const [player, setPlayer] = useState<number>()
   const dialog = useRef<HTMLDialogElement>(null)
   const rows = board.data ?? []
   const [compact] = useDisplayPref('compact')
-  const [reports] = useReportMeta(event.slug)
   const selected = rows.find((row) => row.player.id === player)
   const member = event.members.find((member) => member.userId === player)
   const leaders = rows.some((row) => row.points !== 0) ? rows.filter((row) => row.points === Math.max(...rows.map((entry) => entry.points))) : []
   const search = query.trim().toLocaleLowerCase('ru')
-  const shown = rows.map((row) => ({ ...row, rating: averageRating(reports, row.player.id) }))
-    .filter((row) => `${row.player.name} ${row.playing}`.toLocaleLowerCase('ru').includes(search))
+  const shown = rows.filter((row) => `${row.player.name} ${row.playing}`.toLocaleLowerCase('ru').includes(search))
     .sort((a, b) => (b[sort] ?? -Infinity) - (a[sort] ?? -Infinity))
   const openPlayer = (id: number) => {
     if (!rows.some((row) => row.player.id === id)) return
@@ -35,12 +34,13 @@ export function BoardTab() {
     ['Участников', event.members.filter((member) => member.isParticipant).length],
     ['Пройдено игр', board.data && rows.reduce((n, row) => n + row.completed, 0)],
     ['Лидер по очкам', leaders.map((row) => row.player.name).join(', ') || '—'],
-    ['Событий сегодня в ленте', activity.data && activity.data.filter((row) => isToday(row.createdAt)).length],
+    ['Событий сегодня в ленте', activity.data?.count],
   ]
   return <div className="space-y-5">
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {stats.map(([label, value], i) => <div key={label} className="stat min-w-0">
         <span className="text-[11px] uppercase text-dim sm:text-xs">{label}</span>
+        {i === 3 && <span className="text-xs text-sub">{journalTimeZone}</span>}
         <strong className={i === 2 ? 'truncate text-base accent-primary sm:text-lg' : `font-mono text-xl sm:text-2xl ${i === 3 ? 'text-[var(--accent-info)]' : ''}`}>{value ?? '—'}</strong>
       </div>)}
     </div>
@@ -51,7 +51,7 @@ export function BoardTab() {
           <Input type="search" className="text-xs sm:max-w-64" aria-label="Поиск участника" placeholder="Поиск участника..." value={query} onChange={(e) => setQuery(e.target.value)} />
           <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto text-xs">
             <span className="text-dim">Сортировка:</span>
-            {([['points', 'Очки'], ['completed', 'Игры'], ['rating', 'Оценка']] as const).map(([key, title]) =>
+            {([['points', 'Очки'], ['completed', 'Игры'], ['averageRating', 'Оценка']] as const).map(([key, title]) =>
               <button type="button" className="filter-pill" key={key} aria-pressed={key === sort} onClick={() => setSort(key)}>{title}</button>)}
           </div>
         </div>
@@ -69,7 +69,7 @@ export function BoardTab() {
                 <td className="font-semibold"><button type="button" onClick={(event) => { event.stopPropagation(); openPlayer(row.player.id) }}>{row.player.name}</button></td>
                 <td className="text-xs text-sub">{row.playing || '—'}</td>
                 <td className="text-right font-mono text-xs">{row.completed}</td>
-                <td className="text-right font-mono text-xs whitespace-nowrap accent-warn">{ratingText(row.rating)}</td>
+                <td className="text-right font-mono text-xs whitespace-nowrap accent-warn">{ratingText(row.averageRating)}</td>
                 <td className="text-right font-mono text-xs font-bold accent-primary">{row.points}</td>
               </tr>)}</tbody>
             </table>
@@ -82,14 +82,14 @@ export function BoardTab() {
               </span>
               <span className="shrink-0 text-right font-mono">
                 <strong className="block text-sm accent-primary">{row.points} очк.</strong>
-                <span className="text-[11px] text-dim">{row.completed} игр · <span className="accent-warn">{ratingText(row.rating)}</span></span>
+                <span className="text-[11px] text-dim">{row.completed} игр · <span className="accent-warn">{ratingText(row.averageRating)}</span></span>
               </span>
             </button>)}
           </div>
         </>}
       </section>
       <div className="contents lg:col-span-4 lg:block lg:self-stretch">
-        <EventFeed slug={event.slug} members={event.members} onPlayer={openPlayer} hasBoard={(id) => rows.some((row) => row.player.id === id)} />
+        <EventFeed slug={event.slug} timeZone={journalTimeZone} members={event.members} onPlayer={openPlayer} hasBoard={(id) => rows.some((row) => row.player.id === id)} />
       </div>
     </div>
     <dialog ref={dialog} className="player-sheet space-y-4" aria-label="Сводка участника" onClick={(e) => {
@@ -104,7 +104,7 @@ export function BoardTab() {
         </header>
         <div className="grid gap-3 text-xs sm:grid-cols-3">
           <div className="surface-2 rounded p-3"><span className="text-dim">Текущая игра</span><strong className="mt-1 block">{selected.playing || '—'}</strong></div>
-          <div className="surface-2 rounded p-3"><span className="text-dim">Пройдено / Ср. оценка</span><strong className="mt-1 block font-mono">{selected.completed} игр · {ratingText(averageRating(reports, selected.player.id))}</strong></div>
+          <div className="surface-2 rounded p-3"><span className="text-dim">Пройдено / Ср. оценка</span><strong className="mt-1 block font-mono">{selected.completed} игр · {ratingText(selected.averageRating)}</strong></div>
           <div className="surface-2 rounded p-3"><span className="text-dim">Очки в сезоне</span><strong className="mt-1 block font-mono accent-primary">{selected.points}</strong></div>
         </div>
         <Link to={playerPath(event.slug, selected.player.id)} onClick={() => dialog.current?.close()} className="touch-target inline-flex items-center text-xs text-link underline">Доска игрока</Link>
@@ -114,5 +114,5 @@ export function BoardTab() {
 }
 
 function ratingText(rating: number | null) {
-  return rating === null ? '—' : `★ ${rating.toFixed(1)}`
+  return rating == null ? '—' : `★ ${rating.toFixed(1)}`
 }

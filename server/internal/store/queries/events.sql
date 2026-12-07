@@ -39,7 +39,7 @@ RETURNING *;
 SELECT * FROM event_members WHERE event_id = $1 AND user_id = $2;
 
 -- name: ListMembers :many
-SELECT m.user_id, m.is_participant, m.is_judge, m.joined_at, u.name, u.avatar_url
+SELECT m.user_id, m.is_participant, m.is_judge, m.joined_at, u.name, u.avatar_url, m.display_name
 FROM event_members m
 JOIN users u ON u.id = m.user_id
 WHERE m.event_id = $1
@@ -48,6 +48,11 @@ ORDER BY m.joined_at, m.user_id;
 -- name: SetMemberRoles :one
 UPDATE event_members
 SET is_participant = $3, is_judge = $4
+WHERE event_id = $1 AND user_id = $2
+RETURNING *;
+
+-- name: SetMemberDisplayName :one
+UPDATE event_members SET display_name = $3
 WHERE event_id = $1 AND user_id = $2
 RETURNING *;
 

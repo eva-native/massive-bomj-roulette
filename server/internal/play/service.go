@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -51,6 +52,7 @@ type stateDoc struct {
 	WheelResets  []game.WheelReset   `json:"wheelResets"`
 	NextID       int64               `json:"nextId"`
 	NextSeq      int64               `json:"nextSeq"`
+	LegacyProofs map[int64]string    `json:"legacyProofs,omitempty"`
 }
 
 // frozenDoc keeps the final standings of a finished event: every view the
@@ -62,40 +64,92 @@ type frozenDoc struct {
 
 // activityPayload is stored with a journal entry.
 type activityPayload struct {
-	Spin *api.SpinInfo `json:"spin,omitempty"`
+	Spin         *api.SpinInfo     `json:"spin,omitempty"`
+	PointChanges []api.PointChange `json:"pointChanges,omitempty"`
 }
 
 // session is one loaded event with the viewer.
 type session struct {
-	ev      db.Event
-	viewer  *auth.User
-	member  db.EventMember // the viewer's membership; zero if none
-	st      *game.State
-	names   map[game.PlayerID]api.PlayerRef
-	members map[game.PlayerID]db.ListMembersRow
-	webhook string
-	frozen  *frozenDoc // final standings of a finished event
-	freeze  *frozenDoc // set by FinishEvent; saved with the snapshot
-	q       *db.Queries
-	acts    []activity
-	dirty   bool             // the snapshot changed while loading (new players got turns)
-	covers  map[int64]string // game id → cover link
+	ev               db.Event
+	viewer           *auth.User
+	member           db.EventMember // the viewer's membership; zero if none
+	st               *game.State
+	names            map[game.PlayerID]api.PlayerRef
+	members          map[game.PlayerID]db.ListMembersRow
+	webhook          string
+	frozen           *frozenDoc // final standings of a finished event
+	frozenRaw        []byte     // original snapshot, for archive-only fields
+	freeze           *frozenDoc // set by FinishEvent; saved with the snapshot
+	q                *db.Queries
+	acts             []activity
+	dirty            bool             // the snapshot changed while loading (new players got turns)
+	covers           map[int64]string // game id → cover link
+	gameDescriptions map[int64]*string
+	movieMetadata    map[int64]api.Movie
+	legacyProofs     map[int64]string
+	skipWrite        bool
 }
 
 type activity struct {
-	actor   *int64
-	kind    string
-	message string
-	spin    *api.SpinInfo
+	actor       *int64
+	kind        string
+	message     string
+	spin        *api.SpinInfo
+	target      *int64
+	outcome     *string
+	delta       *int64
+	changes     []api.PointChange
+	afterInsert func(int64) error
 }
 
-func (ss *session) log(kind, format string, args ...any) {
+func (ss *session) log(kind, format string, args ...any) *activity {
 	var actor *int64
 	if ss.viewer != nil {
 		id := ss.viewer.ID
 		actor = &id
 	}
 	ss.acts = append(ss.acts, activity{actor: actor, kind: kind, message: fmt.Sprintf(format, args...)})
+	return &ss.acts[len(ss.acts)-1]
+}
+
+func (a *activity) forPlayer(id game.PlayerID, outcome game.Outcome) {
+	target := int64(id)
+	a.target = &target
+	if outcome != game.OutcomeNone {
+		value := string(outcome)
+		a.outcome = &value
+	}
+}
+
+func (a *activity) setPointChanges(before, after map[game.PlayerID]int) {
+	if a.target != nil {
+		target := game.PlayerID(*a.target)
+		delta := int64(after[target] - before[target])
+		a.delta = &delta
+	}
+	for id, old := range before {
+		if delta := after[id] - old; delta != 0 {
+			a.changes = append(a.changes, api.PointChange{UserID: int64(id), Delta: delta})
+		}
+	}
+	for id, points := range after {
+		if _, ok := before[id]; !ok && points != 0 {
+			a.changes = append(a.changes, api.PointChange{UserID: int64(id), Delta: points})
+		}
+	}
+	if len(a.changes) == 1 && a.target != nil && a.changes[0].UserID == *a.target {
+		a.changes = nil
+	}
+	slices.SortFunc(a.changes, func(a, b api.PointChange) int {
+		switch {
+		case a.UserID < b.UserID:
+			return -1
+		case a.UserID > b.UserID:
+			return 1
+		default:
+			return 0
+		}
+	})
 }
 
 func (ss *session) name(id game.PlayerID) string { return ss.names[id].Name }
@@ -120,6 +174,11 @@ func (s *Service) load(ctx context.Context, q *db.Queries, slug string, viewer *
 		if err := q.LockEvent(ctx, ev.ID); err != nil {
 			return nil, err
 		}
+		// Read status/settings after waiting, and serialize against pool and membership writes.
+		ev, err = q.GetEventForGameSubmission(ctx, slug)
+		if err != nil {
+			return nil, notFound(err)
+		}
 	}
 
 	var settings api.EventSettings
@@ -130,7 +189,8 @@ func (s *Service) load(ctx context.Context, q *db.Queries, slug string, viewer *
 	}
 	st := &game.State{Settings: toGameSettings(settings)}
 	ss := &session{ev: ev, viewer: viewer, st: st, q: q, webhook: settings.WebhookURL,
-		names: map[game.PlayerID]api.PlayerRef{}, members: map[game.PlayerID]db.ListMembersRow{}, covers: map[int64]string{}}
+		names: map[game.PlayerID]api.PlayerRef{}, members: map[game.PlayerID]db.ListMembersRow{}, covers: map[int64]string{},
+		gameDescriptions: map[int64]*string{}, movieMetadata: map[int64]api.Movie{}}
 
 	members, err := q.ListMembers(ctx, ev.ID)
 	if err != nil {
@@ -139,12 +199,16 @@ func (s *Service) load(ctx context.Context, q *db.Queries, slug string, viewer *
 	for _, m := range members {
 		id := game.PlayerID(m.UserID)
 		ss.members[id] = m
-		ss.names[id] = api.PlayerRef{ID: m.UserID, Name: m.Name, AvatarURL: m.AvatarURL}
+		name := m.Name
+		if m.DisplayName != nil {
+			name = *m.DisplayName
+		}
+		ss.names[id] = api.PlayerRef{ID: m.UserID, Name: name, AvatarURL: m.AvatarURL}
 		if viewer != nil && m.UserID == viewer.ID {
 			ss.member = db.EventMember{EventID: ev.ID, UserID: m.UserID, IsParticipant: m.IsParticipant, IsJudge: m.IsJudge}
 		}
 		if m.IsParticipant {
-			st.Players = append(st.Players, &game.Player{ID: id, Name: m.Name, Judge: m.IsJudge})
+			st.Players = append(st.Players, &game.Player{ID: id, Name: name, Judge: m.IsJudge})
 		} else if m.IsJudge {
 			st.Judges = append(st.Judges, id)
 		}
@@ -156,6 +220,7 @@ func (s *Service) load(ctx context.Context, q *db.Queries, slug string, viewer *
 	}
 	for _, g := range games {
 		ss.covers[g.ID] = g.CoverUrl
+		ss.gameDescriptions[g.ID] = g.Description
 		key := ""
 		if g.SpecialKey != nil {
 			key = *g.SpecialKey
@@ -169,6 +234,7 @@ func (s *Service) load(ctx context.Context, q *db.Queries, slug string, viewer *
 	}
 	for _, m := range movies {
 		st.Movies = append(st.Movies, &game.Movie{ID: m.ID, Title: m.Title, AddedBy: game.PlayerID(m.AddedBy)})
+		ss.movieMetadata[m.ID] = events.MovieView(m.ID, m.Title, m.AddedBy, m.AddedByName, m.Year, m.RatingTenths)
 	}
 
 	row, err := q.GetEventState(ctx, ev.ID)
@@ -183,6 +249,7 @@ func (s *Service) load(ctx context.Context, q *db.Queries, slug string, viewer *
 		}
 		st.Turns, st.Spins, st.Items, st.Playthroughs = doc.Turns, doc.Spins, doc.Items, doc.Playthroughs
 		st.WheelResets, st.NextID, st.NextSeq = doc.WheelResets, doc.NextID, doc.NextSeq
+		ss.legacyProofs = doc.LegacyProofs
 	}
 
 	if err := s.addFormerPlayers(ctx, ss); err != nil {
@@ -199,6 +266,7 @@ func (s *Service) load(ctx context.Context, q *db.Queries, slug string, viewer *
 			if err := json.Unmarshal(raw, ss.frozen); err != nil {
 				return nil, fmt.Errorf("play: frozen: %w", err)
 			}
+			ss.frozenRaw = raw
 		}
 	}
 
@@ -238,8 +306,12 @@ func (s *Service) addFormerPlayers(ctx context.Context, ss *session) error {
 	}
 	for _, u := range users {
 		id := game.PlayerID(u.ID)
-		ss.st.Players = append(ss.st.Players, &game.Player{ID: id, Name: u.Name, Judge: ss.members[id].IsJudge})
-		ss.names[id] = api.PlayerRef{ID: u.ID, Name: u.Name, AvatarURL: u.AvatarURL}
+		ref, member := ss.names[id]
+		if !member {
+			ref = api.PlayerRef{ID: u.ID, Name: u.Name, AvatarURL: u.AvatarURL}
+			ss.names[id] = ref
+		}
+		ss.st.Players = append(ss.st.Players, &game.Player{ID: id, Name: ref.Name, Judge: ss.members[id].IsJudge})
 	}
 	return nil
 }
@@ -255,17 +327,47 @@ func toGameSettings(in api.EventSettings) game.Settings {
 	return out
 }
 
-// read loads the event for viewing. If loading started turns for new
-// players, they are saved first so step ids stay stable.
 func (s *Service) read(ctx context.Context, slug string, viewer *auth.User) (*session, error) {
-	ss, err := s.load(ctx, s.st.Queries, slug, viewer, false)
-	if err != nil || !ss.dirty {
-		return ss, err
+	return s.readWith(ctx, slug, viewer, nil)
+}
+
+// readWith keeps any additional queries for a view in the same snapshot.
+// Initial turns are saved separately before exposing their step IDs.
+func (s *Service) readWith(ctx context.Context, slug string, viewer *auth.User, visit func(*session) error) (*session, error) {
+	for {
+		ss, err := s.readSnapshot(ctx, slug, viewer, visit)
+		if err != nil || !ss.dirty {
+			return ss, err
+		}
+		if err := s.write(ctx, slug, viewer, func(current *session) error {
+			current.skipWrite = !current.dirty
+			return nil
+		}); err != nil {
+			return nil, err
+		}
 	}
-	if err := s.write(ctx, slug, viewer, func(*session) error { return nil }); err != nil {
+}
+
+func (s *Service) readSnapshot(ctx context.Context, slug string, viewer *auth.User, visit func(*session) error) (*session, error) {
+	tx, err := s.st.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
 		return nil, err
 	}
-	return s.load(ctx, s.st.Queries, slug, viewer, false)
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	ss, err := s.load(ctx, s.st.WithTx(tx), slug, viewer, false)
+	if err != nil {
+		return nil, err
+	}
+	if !ss.dirty && visit != nil {
+		if err := visit(ss); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	ss.q = nil // subsequent reads must go through readWith
+	return ss, nil
 }
 
 // write runs fn on the locked event and saves the snapshot and journal.
@@ -281,12 +383,28 @@ func (s *Service) write(ctx context.Context, slug string, viewer *auth.User, fn 
 	if err != nil {
 		return err
 	}
+	before := game.Totals(s.eng.Score(ss.st))
+	proofs := map[int64]string{}
+	for _, pt := range ss.st.Playthroughs {
+		if pt.Proof != "" {
+			proofs[pt.ID] = pt.Proof
+		}
+	}
 	if err := fn(ss); err != nil {
 		return engineError(err)
+	}
+	if ss.skipWrite {
+		return nil
+	}
+	for id, proof := range proofs {
+		if ss.st.Playthrough(id) == nil {
+			ss.archiveProof(id, proof)
+		}
 	}
 	doc, err := json.Marshal(stateDoc{
 		Turns: ss.st.Turns, Spins: ss.st.Spins, Items: ss.st.Items, Playthroughs: ss.st.Playthroughs,
 		WheelResets: ss.st.WheelResets, NextID: ss.st.NextID, NextSeq: ss.st.NextSeq,
+		LegacyProofs: ss.legacyProofs,
 	})
 	if err != nil {
 		return err
@@ -303,17 +421,25 @@ func (s *Service) write(ctx context.Context, slug string, viewer *auth.User, fn 
 			return err
 		}
 	}
+	if len(ss.acts) > 0 {
+		ss.acts[len(ss.acts)-1].setPointChanges(before, game.Totals(s.eng.Score(ss.st)))
+	}
 	for _, a := range ss.acts {
-		payload := []byte("{}")
-		if a.spin != nil {
-			if payload, err = json.Marshal(activityPayload{Spin: a.spin}); err != nil {
+		payload, err := json.Marshal(activityPayload{Spin: a.spin, PointChanges: a.changes})
+		if err != nil {
+			return err
+		}
+		row, err := q.AddActivity(ctx, db.AddActivityParams{
+			EventID: ss.ev.ID, ActorID: a.actor, Kind: a.kind, Message: a.message, Payload: payload,
+			TargetUserID: a.target, Outcome: a.outcome, PointsDelta: a.delta,
+		})
+		if err != nil {
+			return err
+		}
+		if a.afterInsert != nil {
+			if err := a.afterInsert(row.ID); err != nil {
 				return err
 			}
-		}
-		if _, err := q.AddActivity(ctx, db.AddActivityParams{
-			EventID: ss.ev.ID, ActorID: a.actor, Kind: a.kind, Message: a.message, Payload: payload,
-		}); err != nil {
-			return err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
