@@ -295,7 +295,7 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
       <Card id="settings-items" className="flex flex-col gap-4">
         <h2 className="font-semibold">Предметы</h2>
         <p className="text-xs text-muted">
-          Вес — относительная частота на колесе. Эффекты и бонусы делят одно колесо. Ссылка заменяет стандартную иконку предмета.
+          Вес — относительная частота на колесе. Эффекты, бонусы и дроп-дебаффы есть на общем колесе. Ссылка заменяет стандартную иконку предмета.
         </p>
         <div aria-hidden="true" className="hidden gap-3 text-xs font-medium text-muted sm:grid sm:grid-cols-[minmax(12rem,1fr)_minmax(12rem,1fr)_5rem]">
           <span>Вкл · Предмет</span><span>Иконка</span><span>Вес</span>

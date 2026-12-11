@@ -5,6 +5,7 @@ import { DefaultJournalTimeZone, type Game, type GameInput, type Member, type Sp
 import { Button } from '@/components/Button'
 import { InlineEdit } from '@/components/InlineEdit'
 import { CatalogArt } from '@/components/CatalogArt'
+import { durationCategory } from '@/lib/hours'
 import { Badge, Card, ErrorText, Field, Input, Loading, Select, Textarea } from '@/components/ui'
 import { useEventContext } from './context'
 import { useGameSubmissionAccess } from './poolAccess'
@@ -40,7 +41,7 @@ export function GamesTab() {
   const entries = pool ? catalog.data?.filter((g) => g.specialKey === pool) : catalog.data
   const search = query.trim().toLocaleLowerCase('ru')
   const shown = entries?.filter((g) => (g.title.toLocaleLowerCase('ru').includes(search) || g.description?.toLocaleLowerCase('ru').includes(search)) &&
-    (length === 0 || length === (g.hltbHours < 10 ? 1 : g.hltbHours <= 20 ? 2 : 3)))
+    (length === 0 || length === durationCategory(g.hltbHours)))
 
   return (
     <div className="flex flex-col gap-4">

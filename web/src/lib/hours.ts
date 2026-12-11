@@ -1,6 +1,13 @@
 /** Upper limit for game hours; the server checks the same value. */
 export const MAX_HOURS = 10000
 
+/** Category index: short (1), medium (2), long (3), matching the rules engine. */
+export function durationCategory(hours: number): 1 | 2 | 3 {
+  if (hours < 10) return 1
+  if (hours <= 20) return 2
+  return 3
+}
+
 /** A duration as typed: hours, minutes and seconds, digits only. */
 export type HMS = { h: string; m: string; s: string }
 

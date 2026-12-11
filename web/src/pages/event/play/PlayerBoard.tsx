@@ -15,7 +15,7 @@ import { Avatar, Badge, Card, ErrorText, Field, Textarea } from '@/components/ui
 import { cn } from '@/lib/cn'
 import { useDisplayPref } from '@/lib/displayPrefs'
 import { dropFinishDraft, finishKey, useFinishDraft, type Outcome } from '@/lib/finishDraft'
-import { formatHours, hmsToHours, hoursToHMS, type HMS } from '@/lib/hours'
+import { durationCategory, formatHours, hmsToHours, hoursToHMS, type HMS } from '@/lib/hours'
 import { kindLabels } from '@/lib/items'
 import { plural } from '@/lib/plural'
 import { blankValue, waitingFirst } from '@/lib/itemState'
@@ -275,7 +275,7 @@ function PlayingPanel({ playthrough, rating, timer, effects }: {
 
 /** Where the chips' names are shorter than stepNames (the full ones, over the wheel); the rest are the same. */
 const chipShort: Record<string, string> = {
-  spin_items: 'Эффекты и бонусы',
+  spin_items: 'Предметы',
   spin_drop: 'Дроп-дебаффы',
   play: 'Прохождение',
 }
@@ -550,7 +550,8 @@ function FinishForm({
     // Let the player review the preview before submitting a drop to the judge.
     if (outcome === 'dropped') {
       const points = preview ? `Дроп: ${outcomePoints(outcome, preview)}. ` : ''
-      if (!confirm(`${points}После подтверждения судьёй — одна крутка дроп-дебаффов. Отправить итог?`)) return
+      const spins = durationCategory(hours)
+      if (!confirm(`${points}После подтверждения судьёй — ${spins} ${plural(spins, 'крутка', 'крутки', 'круток')} дроп-дебаффов. Отправить итог?`)) return
     }
     setSending(true)
     try {

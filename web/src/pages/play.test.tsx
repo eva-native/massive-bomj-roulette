@@ -589,9 +589,10 @@ describe('my turn', () => {
     renderApp('/e/lbr/play')
 
     await user.click(await screen.findByRole('radio', { name: 'Дропнул' }))
+    await user.type(screen.getByLabelText('Время прохождения: часы'), '10')
     await user.type(screen.getByRole('textbox', { name: 'Обзор' }), 'Не моё')
     await user.click(screen.getByRole('button', { name: 'Отправить судье' }))
-    expect(ask).toHaveBeenCalledWith('Дроп: −19 очков. После подтверждения судьёй — одна крутка дроп-дебаффов. Отправить итог?')
+    expect(ask).toHaveBeenCalledWith('Дроп: −19 очков. После подтверждения судьёй — 2 крутки дроп-дебаффов. Отправить итог?')
     expect(backend.requests.some((r) => r.url.endsWith('/finish'))).toBe(false) // declined: nothing sent
 
     ask.mockReturnValue(true)
@@ -935,7 +936,7 @@ describe('steps of the turn', () => {
       step(11, 'spin_items', { done: true, result: 'Зарплата' }),
       step(12, 'spin_items'),
       step(13, 'spin_items'),
-      step(14, 'spin_game', { addedBy: 'Внезапный ДЭБ' }),
+      step(14, 'spin_game', { addedBy: 'Преисподняя' }),
       step(15, 'play'),
     ]
     backend.on('GET', /\/players\/2$/, () => view(turn(steps, { wheel })))
@@ -943,7 +944,7 @@ describe('steps of the turn', () => {
     renderApp('/e/lbr/play')
 
     const chips = within(await screen.findByRole('list', { name: 'Шаги хода' })).getAllByRole('listitem').map((li) => li.textContent)
-    expect(chips).toEqual(['Эффекты и бонусы · 2 из 3', 'Колесо игр · от «Внезапный ДЭБ»', 'Прохождение'])
+    expect(chips).toEqual(['Предметы · 2 из 3', 'Колесо игр · от «Преисподняя»', 'Прохождение'])
     expect(screen.getByText('Уже выпало: Зарплата')).toBeInTheDocument()
     expect(screen.getByText('Крутка 2 из 3 · колесо предметов')).toBeInTheDocument()
   })
@@ -958,7 +959,7 @@ describe('steps of the turn', () => {
     renderApp('/e/lbr/play')
 
     const [started, ahead] = within(await screen.findByRole('list', { name: 'Шаги хода' })).getAllByRole('listitem')
-    expect(started).toHaveTextContent('Эффекты и бонусы · 1 из 3')
+    expect(started).toHaveTextContent('Предметы · 1 из 3')
     expect(started).not.toHaveClass('border-dashed')
     expect(ahead).toHaveTextContent('Прохождение')
     expect(ahead).toHaveClass('border-dashed')
