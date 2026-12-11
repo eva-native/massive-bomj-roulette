@@ -16,7 +16,11 @@ func TestPrivatePoolsDowngrade(t *testing.T) {
 	s := storetest.New(t)
 	ctx := t.Context()
 	db := stdlib.OpenDBFromPool(s.Pool)
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close migration test connection: %v", err)
+		}
+	}()
 	migrations, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("migrations"))
 	if err != nil {
 		t.Fatal(err)
