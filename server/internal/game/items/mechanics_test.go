@@ -16,7 +16,7 @@ func TestBabina(t *testing.T) {
 	m1 := sc.s.AddMovie(game.Movie{Title: "Шрек", AddedBy: b})
 	sc.s.AddMovie(game.Movie{Title: "Матрица", AddedBy: b})
 
-	spinItems(sc, a, "babina", "reflex", "reflex")
+	spinItems(sc, a, "babina", "ne_shturm", "ne_shturm")
 	sc.spin(a, "G1")
 	sc.expectSteps(a, game.StepSpinMovie, game.StepPlay) // the movie wheel comes after the game
 	sc.spin(a, "Шрек")
@@ -44,6 +44,7 @@ func TestBabina(t *testing.T) {
 
 	// A watched movie never comes up again for Alice.
 	sc.spin(a, "babina")
+	sc.clearItemSpins(a)
 	sc.spin(a, "G2")
 	sc.expectWheel(a, "Матрица")
 }
@@ -55,7 +56,7 @@ func TestGeraltKeepsTheLongerGame(t *testing.T) {
 	sc.addGame("Long", 40, 80, 2015, a)
 	sc.addGame("Mid", 20, 80, 2015, sc.judge)
 
-	spinItems(sc, a, "geralt", "reflex", "reflex")
+	spinItems(sc, a, "geralt", "ne_shturm", "ne_shturm")
 	sc.expectWheel(a, "Short", "Long")
 	sc.spin(a, "Long")
 	sc.expectSteps(a, game.StepSpinGame, game.StepPlay)
@@ -73,7 +74,7 @@ func TestGeraltTieLetsThePlayerChoose(t *testing.T) {
 	e1 := sc.addGame("Equal 1", 10, 80, 2015, a)
 	sc.addGame("Equal 2", 10, 80, 2015, a)
 
-	spinItems(sc, a, "geralt", "reflex", "reflex")
+	spinItems(sc, a, "geralt", "ne_shturm", "ne_shturm")
 	sc.spin(a, "Equal 2")
 	sc.spin(a, "Equal 1")
 	sc.expectSteps(a, game.StepChooseGame, game.StepPlay)
@@ -93,7 +94,7 @@ func TestJohnnyTieTakesTheSecondGame(t *testing.T) {
 	sc.addGame("Equal 1", 10, 80, 2015, a)
 	sc.addGame("Equal 2", 10, 80, 2015, a)
 
-	spinItems(sc, a, "reflex", "reflex", "reflex")
+	spinItems(sc, a, "ne_shturm", "ne_shturm", "ne_shturm")
 	sc.spin(a, "First")
 	sc.play(a, game.OutcomeDropped, 1)
 
@@ -121,7 +122,7 @@ func TestBorrowGame(t *testing.T) {
 
 	sc.spin(a, "borrow_game")
 	sc.expectSteps(a, game.StepSpinItems, game.StepSpinItems, game.StepChoosePlayer, game.StepSpinGame, game.StepPlay)
-	spinItems(sc, a, "reflex", "reflex")
+	spinItems(sc, a, "ne_shturm", "ne_shturm")
 
 	if err := sc.e.Choose(sc.s, a, sc.step(a).ID, int64(a)); err == nil {
 		t.Fatal("choosing yourself must fail")
@@ -134,7 +135,7 @@ func TestBorrowGame(t *testing.T) {
 		t.Fatalf("game = %q, want B2", got)
 	}
 	sc.play(a, game.OutcomeCompleted, 10)
-	sc.spin(a, "reflex")
+	sc.clearItemSpins(a)
 	sc.expectWheel(a, "A1", "B1")
 }
 
@@ -146,19 +147,19 @@ func TestNoStepBackThreeCompletions(t *testing.T) {
 	sc.addGame("G3", 30, 90, 2024, a) // 30 + 1 + 1 = 32
 	sc.addGame("G4", 10, 80, 2015, a)
 
-	spinItems(sc, a, "no_step_back", "reflex", "reflex")
+	spinItems(sc, a, "no_step_back", "ne_shturm", "ne_shturm")
 	sc.spin(a, "G1")
 	sc.play(a, game.OutcomeCompleted, 10)
 	for _, g := range []string{"G2", "G3"} {
 		sc.roundTrip()
-		sc.spin(a, "reflex")
+		sc.clearItemSpins(a)
 		sc.spin(a, g)
 		sc.play(a, game.OutcomeCompleted, float64(sc.game(g).HLTB))
 	}
 	// 3 completions with a record each, plus 30% of 17+29+32=78 → 23.
 	sc.expectTotal(a, 17+rec+29+rec+32+rec+23)
 
-	sc.spin(a, "reflex")
+	sc.clearItemSpins(a)
 	sc.spin(a, "G4")
 	if n := len(sc.item(a, "no_step_back").Chain); n != 3 {
 		t.Fatalf("chain has %d games, want 3 (the 4th game is outside)", n)
@@ -172,10 +173,10 @@ func TestNoStepBackDropEndsTheChain(t *testing.T) {
 	sc.addGame("G2", 20, 70, 2010, a) // 29
 	sc.addGame("G3", 10, 80, 2015, a)
 
-	spinItems(sc, a, "no_step_back", "reflex", "reflex")
+	spinItems(sc, a, "no_step_back", "ne_shturm", "ne_shturm")
 	sc.spin(a, "G1")
 	sc.play(a, game.OutcomeCompleted, 10)
-	sc.spin(a, "reflex")
+	sc.clearItemSpins(a)
 	sc.spin(a, "G2")
 	sc.play(a, game.OutcomeDropped, 5)
 	sc.expectTotal(a, 17+rec-29) // −100% instead of −50%
@@ -193,13 +194,14 @@ func TestParachuteCancelsNoStepBackPenalty(t *testing.T) {
 	sc.addGame("G1", 10, 80, 2015, a) // 17
 	sc.addGame("G2", 20, 70, 2010, a) // 29
 
-	spinItems(sc, a, "no_step_back", "reflex", "reflex")
+	spinItems(sc, a, "no_step_back", "ne_shturm", "ne_shturm")
 	sc.spin(a, "G1")
 	sc.play(a, game.OutcomeCompleted, 10)
 	sc.spin(a, "parachute") // goes to the pocket
 	if sc.item(a, "parachute").Placement != game.PlacePocket {
 		t.Fatal("a rolled bonus belongs in the pocket")
 	}
+	sc.clearItemSpins(a)
 	sc.spin(a, "G2")
 	sc.mustUse(a, "parachute")
 	sc.play(a, game.OutcomeDropped, 5)
@@ -241,7 +243,7 @@ func TestDevilDealRerollsTheGameAndResetsTheWheel(t *testing.T) {
 	sc.addGame("Old", 10, 80, 2015, a)
 	sc.addGame("New", 10, 80, 2015, a)
 
-	spinItems(sc, a, "reflex", "reflex", "reflex")
+	spinItems(sc, a, "ne_shturm", "ne_shturm", "ne_shturm")
 	sc.spin(a, "Old")
 	sc.play(a, game.OutcomeCompleted, 10)
 
@@ -249,6 +251,7 @@ func TestDevilDealRerollsTheGameAndResetsTheWheel(t *testing.T) {
 	if err := sc.use(a, "devil_deal"); err == nil {
 		t.Fatal("nothing to reroll before the game is spun")
 	}
+	sc.clearItemSpins(a)
 	sc.expectWheel(a, "New")
 	sc.spin(a, "New")
 	ptBefore := sc.playthrough(a).ID
@@ -287,8 +290,8 @@ func TestRerollUndoesTheLastSpin(t *testing.T) {
 	}
 	sc.expectSteps(a, game.StepSpinItems, game.StepSpinItems, game.StepSpinGame, game.StepPlay)
 
-	sc.spin(a, "reflex")
 	sc.spin(a, "reroll") // a second reroll, for the game spin
+	sc.clearItemSpins(a)
 	sc.addGame("Other", 10, 80, 2015, sc.judge)
 	sc.spin(a, "G1")
 	sc.mustUse(a, "reroll")
@@ -308,7 +311,7 @@ func TestRerollOnlyRightAfterASpin(t *testing.T) {
 	a := sc.player("Алиса")
 	sc.addGame("G1", 10, 80, 2015, a)
 
-	spinItems(sc, a, "reroll", "reflex", "reflex")
+	spinItems(sc, a, "reroll", "ne_shturm", "ne_shturm")
 	sc.spin(a, "G1")
 	sc.finish(a, game.OutcomeCompleted, 10)
 	expectErr(t, sc.use(a, "reroll"), game.ErrNotAllowed)
@@ -333,7 +336,7 @@ func TestSelfSufficientBlocksBonuses(t *testing.T) {
 	sc.addGame("G1", 10, 80, 2015, a)
 	sc.addGame("G2", 10, 80, 2015, a)
 
-	spinItems(sc, a, "reflex", "parachute", "reflex")
+	spinItems(sc, a, "ne_shturm", "parachute", "ne_shturm")
 	sc.spin(a, "G1")
 	sc.play(a, game.OutcomeDropped, 1)
 	sc.spin(a, "self_sufficient")
@@ -350,9 +353,9 @@ func TestLuckyWheelChoosesTheGame(t *testing.T) {
 	sc.addGame("G1", 10, 80, 2015, a)
 	g2 := sc.addGame("G2", 10, 80, 2015, a)
 
-	spinItems(sc, a, "lucky_wheel", "reflex")
+	spinItems(sc, a, "lucky_wheel", "ne_shturm")
 	expectErr(t, sc.use(a, "lucky_wheel"), game.ErrNotAllowed) // only instead of the game spin
-	sc.spin(a, "reflex")
+	sc.clearItemSpins(a)
 	sc.mustUse(a, "lucky_wheel")
 	sc.expectSteps(a, game.StepChooseGame, game.StepPlay)
 	sc.choose(a, g2.ID)
@@ -366,7 +369,7 @@ func TestVeteranRerollsItselfOntoTheSameGame(t *testing.T) {
 	a := sc.player("Алиса")
 	sc.addGame("G1", 10, 80, 2015, a) // 17
 
-	spinItems(sc, a, "veteran", "reflex", "reflex")
+	spinItems(sc, a, "veteran", "ne_shturm", "ne_shturm")
 	sc.spin(a, "G1")
 	sc.mustUse(a, "veteran")
 	sc.expectSteps(a, game.StepSpinItems, game.StepPlay)
@@ -385,7 +388,7 @@ func TestPutinVoteBurnsAForcedReroll(t *testing.T) {
 	a := sc.player("Алиса")
 	sc.addGame("G1", 10, 80, 2015, a)
 
-	spinItems(sc, a, "putin_vote", "reroll", "reflex")
+	spinItems(sc, a, "putin_vote", "reroll", "ne_shturm")
 	rr := sc.item(a, "reroll")
 	if rr.Placement != game.PlaceUsed || len(rr.Chain) != 0 {
 		t.Fatalf("a forced reroll must burn: %+v", rr)
@@ -404,7 +407,7 @@ func TestPutinVoteForcesLuckyWheel(t *testing.T) {
 	sc.addGame("G1", 10, 80, 2015, a)
 	g2 := sc.addGame("G2", 10, 80, 2015, a)
 
-	spinItems(sc, a, "putin_vote", "lucky_wheel", "reflex")
+	spinItems(sc, a, "putin_vote", "lucky_wheel", "ne_shturm")
 	sc.expectSteps(a, game.StepChooseGame, game.StepPlay) // the game spin became a choice
 	sc.choose(a, g2.ID)
 	if got := sc.currentGame(a); got != "G2" {

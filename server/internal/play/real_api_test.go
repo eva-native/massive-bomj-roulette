@@ -194,7 +194,7 @@ func TestConcurrentGrantIsOnePocketItem(t *testing.T) {
 	if err != nil || len(v.Pocket) != 1 || v.Pocket[0].CanUse {
 		t.Fatalf("view before spin = %+v, %v", v.Pocket, err)
 	}
-	f.spin(f.admin, "reflex")
+	f.spin(f.admin, "ne_shturm")
 	if v, err := f.play.Use(f.ctx, "lbr", f.admin, first.response.Item.ID); err != nil || len(v.Pocket) != 0 || v.Turn.Current.Kind != "spin_items" {
 		t.Fatalf("granted reroll = %+v, %v", v, err)
 	}
@@ -206,6 +206,111 @@ func TestConcurrentGrantIsOnePocketItem(t *testing.T) {
 	export, err := f.play.Export(f.ctx, "lbr", f.admin)
 	if err != nil || !strings.Contains(string(export), req.Reason) {
 		t.Fatalf("grant audit missing: %v", err)
+	}
+}
+
+func TestConcurrentPointGrantCountsOnceAndAppearsInExport(t *testing.T) {
+	f := newFixture(t)
+	req := api.GrantPointsRequest{
+		RequestID: "32ad7502-b100-4161-a472-9391f4bd547b", TargetUserID: f.admin.ID,
+		Points: 10, Reason: "Победа в покере",
+	}
+	send := func(u *auth.User, req api.GrantPointsRequest) error {
+		return f.play.GrantPoints(f.ctx, "lbr", u, req)
+	}
+	if err := send(f.alice, req); !errors.Is(err, events.ErrForbidden) {
+		t.Fatalf("non-judge grant = %v", err)
+	}
+	if err := send(f.admin, req); !errors.Is(err, events.ErrConflict) {
+		t.Fatalf("grant to a judge who does not play = %v", err)
+	}
+	if _, err := f.events.Join(f.ctx, f.admin, "lbr", ""); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			if err := send(f.admin, req); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	view := f.view(f.admin)
+	if view.Points != 10 || len(view.Entries) != 1 || view.Entries[0].Label != "Очки от судьи" {
+		t.Fatalf("points ledger = %+v", view.Entries)
+	}
+	changed := req
+	changed.Points++
+	if err := send(f.admin, changed); !errors.Is(err, events.ErrConflict) {
+		t.Fatalf("changed retry = %v", err)
+	}
+	raw, err := f.play.Export(f.ctx, "lbr", f.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc exportDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	grants := doc.State.PointGrants
+	if len(grants) != 1 || int64(grants[0].Judge) != f.admin.ID || grants[0].Reason != req.Reason {
+		t.Fatalf("point grants in export = %+v", grants)
+	}
+	var count int
+	for _, row := range doc.Activity {
+		if row.Kind == "grant_points" {
+			count++
+			if row.PointsDelta == nil || *row.PointsDelta != 10 {
+				t.Fatalf("journal row = %+v", row)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("point grants in journal = %d", count)
+	}
+}
+
+func TestPrivatePoolSpinKeepsOtherSectorsOutOfPublicViews(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.events.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &api.EventSettings{}}); err != nil {
+		t.Fatal(err)
+	}
+	f.addGame(f.alice, "Обычная игра", 5, 90, 2024)
+	f.spin(f.alice, "smuta")
+	f.spin(f.alice, "ne_shturm")
+	f.spin(f.alice, "ne_shturm")
+	before := f.view(f.alice)
+	if !before.Turn.PrivateGamePool || before.Turn.Wheel != nil || before.Turn.Waiting == "" {
+		t.Fatalf("empty private pool = %+v", before.Turn)
+	}
+	for _, title := range []string{"Выпавшая игра", "Секретный сектор"} {
+		if _, err := f.events.AddGame(f.ctx, f.admin, "lbr", api.GameInput{
+			Title: title, HLTBHours: 9, Rating: 90, Year: 2024, SpecialKey: "smuta",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view, err := f.play.Player(f.ctx, "lbr", nil, f.alice.ID)
+	if err != nil || view.Turn.Wheel == nil || len(view.Turn.Wheel.Sectors) != 2 {
+		t.Fatalf("public wheel = %+v, %v", view.Turn, err)
+	}
+	for _, sector := range view.Turn.Wheel.Sectors {
+		if sector.Label != "Скрытая игра" || sector.DefID != "" {
+			t.Fatalf("unmasked public sector = %+v", sector)
+		}
+	}
+	spin := f.spin(f.alice, "Выпавшая игра")
+	if spin.Label != "Выпавшая игра" || spin.View.Turn.Playthrough.Game != spin.Label {
+		t.Fatalf("private spin result = %+v", spin)
+	}
+	rows, err := f.play.Activity(f.ctx, "lbr", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal([]any{spin, rows})
+	if err != nil || strings.Contains(string(raw), "Секретный сектор") {
+		t.Fatalf("private game leaked: %s (%v)", raw, err)
 	}
 }
 
@@ -269,17 +374,12 @@ func TestActivityCalendarAndCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	stats, err = f.play.ActivityStats(f.ctx, "lbr", "2026-12-06")
-	if err != nil || stats.Count != 1 || stats.TimeZone != "UTC" {
-		t.Fatalf("UTC stats after legacy settings update = %+v, %v", stats, err)
+	if err != nil || stats.Count != 52 || stats.TimeZone != "Europe/Moscow" {
+		t.Fatalf("Moscow stats after legacy settings update = %+v, %v", stats, err)
 	}
 }
 
 func TestActivityCalendarAtMidnightTransitions(t *testing.T) {
-	f := newFixture(t)
-	id, err := f.play.EventID(f.ctx, "lbr")
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct {
 		zone, date string
 		instants   []string
@@ -294,22 +394,29 @@ func TestActivityCalendarAtMidnightTransitions(t *testing.T) {
 		{"Europe/Moscow", "2026-11-16", []string{"2026-11-15T20:59:59Z", "2026-11-15T21:00:00Z", "2026-11-16T21:00:00Z"}, 1},
 	} {
 		t.Run(tc.zone, func(t *testing.T) {
-			settings := api.EventSettings{StartSpins: 1, JournalTimeZone: tc.zone}
-			if _, err := f.events.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &settings}); err != nil {
+			loc, err := time.LoadLocation(tc.zone)
+			if err != nil {
 				t.Fatal(err)
 			}
+			day, err := time.Parse(time.DateOnly, tc.date)
+			if err != nil {
+				t.Fatal(err)
+			}
+			starts, ends := journalDayRanges(day, loc)
+			var count int64
 			for _, value := range tc.instants {
 				at, err := time.Parse(time.RFC3339, value)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := f.st.Pool.Exec(f.ctx, "INSERT INTO activity (event_id, kind, message, created_at) VALUES ($1, 'test', 'record', $2)", id, at); err != nil {
-					t.Fatal(err)
+				for i, start := range starts {
+					if !at.Before(start) && at.Before(ends[i]) {
+						count++
+					}
 				}
 			}
-			stats, err := f.play.ActivityStats(f.ctx, "lbr", tc.date)
-			if err != nil || stats.Count != tc.count || stats.Date != tc.date || stats.TimeZone != tc.zone {
-				t.Fatalf("stats = %+v, %v; want %d", stats, err, tc.count)
+			if count != tc.count {
+				t.Fatalf("count = %d; want %d", count, tc.count)
 			}
 		})
 	}
@@ -323,6 +430,8 @@ func luckyChoice(t *testing.T, f *fixture) (api.Game, api.Game, int64) {
 	a := f.addGame(f.alice, "Первый вариант", 5, 90, 2024)
 	b := f.addGame(f.alice, "Второй вариант", 5, 90, 2024)
 	spin := f.spin(f.alice, "lucky_wheel")
+	f.spin(f.alice, "ne_shturm")
+	f.spin(f.alice, "ne_shturm")
 	v, err := f.play.Use(f.ctx, "lbr", f.alice, spin.View.Pocket[0].ID)
 	if err != nil || v.Turn.Current.Kind != "choose_game" || len(v.Turn.Current.Options) != 2 {
 		t.Fatalf("choice = %+v, %v", v.Turn, err)
@@ -406,7 +515,7 @@ func TestLuckyChoiceRecoversDeletedAlphabetOption(t *testing.T) {
 	f.addGame(f.bob, "Apricot", 5, 90, 2024)
 	f.spin(f.alice, "alphabet")
 	f.spin(f.alice, "lucky_wheel")
-	f.spin(f.alice, "reflex")
+	f.spin(f.alice, "ne_shturm")
 	v := f.spin(f.alice, "Apple").View
 	for _, defID := range []string{"alphabet", "lucky_wheel"} {
 		var id int64
@@ -458,13 +567,15 @@ func TestExportReadsGrantAndCatalogInOneSnapshot(t *testing.T) {
 	if _, err := f.events.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &api.EventSettings{StartSpins: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	f.spin(f.alice, "reflex") // persist the initial turns before starting the export
+	f.spin(f.alice, "ne_shturm") // persist the initial turns before starting the export
 
 	var granted api.GrantItemResponse
 	_, err := f.play.readWith(f.ctx, "lbr", f.admin, func(ss *session) error {
 		// Commit writes from separate connections after the export has read
 		// membership, the catalog and state, but before reading journal/audit.
 		f.addGame(f.alice, "Новая игра", 10, 90, 2024)
+		f.spin(f.alice, "ne_shturm")
+		f.spin(f.alice, "ne_shturm")
 		f.spin(f.alice, "Новая игра")
 		var err error
 		granted, _, err = f.play.GrantItem(f.ctx, "lbr", f.admin, api.GrantItemRequest{
@@ -495,9 +606,9 @@ func TestExportReadsGrantAndCatalogInOneSnapshot(t *testing.T) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Games) != 1 || len(doc.State.Playthroughs) != 1 || len(doc.State.Items) != 2 ||
-		doc.State.Items[1].ID != granted.Item.ID || len(doc.Grants) != 1 ||
-		len(doc.Activity) != 3 || doc.Activity[0].ID != granted.ActivityID {
+	if len(doc.Games) != 1 || len(doc.State.Playthroughs) != 1 || len(doc.State.Items) != 4 ||
+		doc.State.Items[3].ID != granted.Item.ID || len(doc.Grants) != 1 ||
+		len(doc.Activity) != 5 || doc.Activity[0].ID != granted.ActivityID {
 		t.Fatalf("fresh export did not include complete writes: %+v", doc)
 	}
 }

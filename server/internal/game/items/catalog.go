@@ -50,8 +50,8 @@ func Defs() []*game.Def {
 		// --- effects: game choice ---
 		def("borrow_game", Impl(borrowGame{})),
 		def("geralt", Impl(doubleGameSpin{tie: TieChoose})),
-		def("smuta", OncePerPlayer(), Special("smuta", "Смута"), Impl(replaceGame{key: "smuta"})),
-		def("zemsky_sobor", OncePerPlayer(), Special("zemsky_sobor", "Земский собор"), Impl(replaceGame{key: "zemsky_sobor"})),
+		def("smuta", OncePerPlayer(), Special("smuta", "Преисподняя")),
+		def("zemsky_sobor", OncePerPlayer(), Special("zemsky_sobor", "Чистилище")),
 		def("devil_deal", Use(game.UseOffer), Impl(deal{})),
 		def("veteran", Use(game.UseOffer), Impl(veteran{})),
 
@@ -61,9 +61,9 @@ func Defs() []*game.Def {
 		def("shrek", Impl(shrek{})),
 
 		// --- effects: rules only ---
-		Text("reflex"),
+		Text("reflex", retired),
 		Text("ne_shturm"),
-		Text("hungry", WithProof()),
+		Text("hungry", WithProof(), retired),
 		Text("mc_trup", WithProof()),
 		Text("shit_seller", Input(optional(field("target", "Кого выбрал", game.FieldPlayer, game.RolePlayer)))),
 
@@ -94,11 +94,11 @@ func Defs() []*game.Def {
 		Blocker("self_sufficient", game.KindBonus),
 		Text("immigrant"),
 		Text("scary"),
-		Text("anthem"),
+		Text("anthem", retired),
 		Text("not_casual"),
 		Text("vlad"),
 		Text("shutdown"),
-		Text("one_punch"),
+		Text("one_punch", retired),
 		Text("ost"),
 		Text("papich"),
 		Text("retro_vibe"),
@@ -127,6 +127,8 @@ func Defs() []*game.Def {
 	}
 	return out
 }
+
+func retired(d *game.Def) { d.Retired = true }
 
 // NewCatalog builds the catalog of all items.
 func NewCatalog() (*game.Catalog, error) {

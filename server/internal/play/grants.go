@@ -20,6 +20,49 @@ import (
 
 var grantRequestID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
+func (s *Service) GrantPoints(ctx context.Context, slug string, viewer *auth.User, req api.GrantPointsRequest) error {
+	return s.write(ctx, slug, viewer, func(ss *session) error {
+		if err := requireJudge(ss); err != nil {
+			return err
+		}
+		grant := game.PointGrant{
+			RequestID: strings.ToLower(req.RequestID), Judge: ss.viewerID(), Player: game.PlayerID(req.TargetUserID),
+			Points: req.Points, Reason: strings.TrimSpace(req.Reason),
+		}
+		for _, prior := range ss.st.PointGrants {
+			if prior.RequestID == grant.RequestID {
+				if prior != grant {
+					return fmt.Errorf("%w: этот UUID уже использован для другого начисления", events.ErrConflict)
+				}
+				ss.skipWrite = true
+				return nil
+			}
+		}
+		if err := requireJudgeAction(ss); err != nil {
+			return err
+		}
+		switch {
+		case !grantRequestID.MatchString(grant.RequestID) || grant.Player <= 0:
+			return &events.InvalidError{Msg: "укажите получателя и UUID запроса"}
+		case grant.Points < 1 || grant.Points > api.MaxPointGrant:
+			return &events.InvalidError{Msg: fmt.Sprintf("очки: от 1 до %d", api.MaxPointGrant)}
+		case grant.Reason == "" || utf8.RuneCountInString(grant.Reason) > 500 || strings.ContainsRune(grant.Reason, 0):
+			return &events.InvalidError{Msg: "укажите причину начисления (до 500 символов)"}
+		}
+		member, exists := ss.members[grant.Player]
+		if !exists {
+			return events.ErrNotFound
+		}
+		if !member.IsParticipant {
+			return fmt.Errorf("%w: очки можно начислить только участнику", events.ErrConflict)
+		}
+		ss.st.PointGrants = append(ss.st.PointGrants, grant)
+		entry := ss.log("grant_points", "Судья %s начисляет %s %+d очк.: %s", ss.name(grant.Judge), ss.name(grant.Player), grant.Points, grant.Reason)
+		entry.forPlayer(grant.Player, game.OutcomeNone)
+		return nil
+	})
+}
+
 func (s *Service) GrantItem(ctx context.Context, slug string, viewer *auth.User, req api.GrantItemRequest) (api.GrantItemResponse, bool, error) {
 	var out api.GrantItemResponse
 	created := false

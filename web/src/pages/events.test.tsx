@@ -136,7 +136,7 @@ describe('events', () => {
     await user.clear(points)
     await user.type(points, '5')
     await user.click(screen.getByRole('checkbox', { name: 'Парашют' }))
-    await user.click(screen.getByRole('button', { name: 'Добавить строку' }))
+    expect(screen.queryByRole('button', { name: 'Добавить строку' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
     expect(await screen.findByText('Сохранено')).toBeInTheDocument()
@@ -147,7 +147,6 @@ describe('events', () => {
         weights: { opaaa: 5 },
         disabled: ['parachute'],
         params: { opaaa: { points: 5 } },
-        spinsByHours: [{ minHours: 0, spins: 1 }],
       },
     })
   })

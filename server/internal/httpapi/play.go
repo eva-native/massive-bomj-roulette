@@ -31,6 +31,7 @@ func (s *Server) routePlay(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/events/{slug}/activity", s.activity)
 	mux.HandleFunc("GET /api/events/{slug}/activity/stats", s.activityStats)
 	mux.HandleFunc("POST /api/events/{slug}/grants", s.grantItem)
+	mux.HandleFunc("POST /api/events/{slug}/point-grants", s.grantPoints)
 	mux.HandleFunc("GET /api/events/{slug}/stream", s.stream)
 }
 
@@ -280,6 +281,22 @@ func (s *Server) grantItem(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusCreated
 	}
 	respond(s, w, status, out, err)
+}
+
+func (s *Server) grantPoints(w http.ResponseWriter, r *http.Request) {
+	if !requireLogin(w, r) {
+		return
+	}
+	var req api.GrantPointsRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	err := s.play.GrantPoints(r.Context(), r.PathValue("slug"), user(r), req)
+	if err != nil {
+		s.serviceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // keepAlive is how often an idle stream sends a comment, so proxies keep it open.

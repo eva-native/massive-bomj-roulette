@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
-import { useGameMutations, useGames, useItems } from '@/api/events'
+import { useGameMutations, useGames, useItems, usePrivateGames } from '@/api/events'
 import { useMe } from '@/api/hooks'
-import type { Game, GameInput, Member, SpecialGame } from '@/api/types.gen'
+import { DefaultJournalTimeZone, type Game, type GameInput, type Member, type SpecialGame } from '@/api/types.gen'
 import { Button } from '@/components/Button'
 import { InlineEdit } from '@/components/InlineEdit'
 import { CatalogArt } from '@/components/CatalogArt'
@@ -9,11 +9,14 @@ import { Badge, Card, ErrorText, Field, Input, Loading, Select, Textarea } from 
 import { useEventContext } from './context'
 import { useGameSubmissionAccess } from './poolAccess'
 
-const emptyGame: GameInput = { title: '', hltbHours: 0, rating: 0, year: new Date().getFullYear(), specialKey: '', coverUrl: '' }
+const moscowYear = new Intl.DateTimeFormat('ru', { timeZone: DefaultJournalTimeZone, year: 'numeric' })
+const emptyGame = (): GameInput => ({
+  title: '', hltbHours: 0, rating: 0, year: Number(moscowYear.format(new Date())), specialKey: '', coverUrl: '',
+})
 const lengths = [
   { label: 'Все' },
-  { label: 'Короткие', interval: '≤8ч' },
-  { label: 'Средние', interval: '9–20ч' },
+  { label: 'Короткие', interval: '<10ч' },
+  { label: 'Средние', interval: '10–20ч' },
   { label: 'Длинные', interval: '>20ч' },
 ]
 
@@ -26,17 +29,27 @@ export function GamesTab() {
   const [editing, setEditing] = useState<number | null>(null)
   const [query, setQuery] = useState('')
   const [length, setLength] = useState(0)
-  const search = query.trim().toLocaleLowerCase('ru')
-  const shown = games.data?.filter((g) => (g.title.toLocaleLowerCase('ru').includes(search) || g.description?.toLocaleLowerCase('ru').includes(search)) &&
-    (length === 0 || length === (g.hltbHours <= 8 ? 1 : g.hltbHours <= 20 ? 2 : 3)))
-
+  const [selectedPool, setSelectedPool] = useState('')
   const { isJudge, judgeOnly, canWrite, canManage, deadline, closed, limit, mine, atLimit } = useGameSubmissionAccess(event, me?.id, games.data)
+  const privateGames = usePrivateGames(event.slug, isJudge ? me?.id : undefined)
   const isMember = isJudge || Boolean(event.me?.isParticipant)
   const canEdit = (g: Game) => canManage(g) && (isJudge || !closed)
   const specialGames: SpecialGame[] = items.data?.flatMap((it) => it.specialGames) ?? []
+  const pool = isJudge ? selectedPool : ''
+  const catalog = pool ? privateGames : games
+  const entries = pool ? catalog.data?.filter((g) => g.specialKey === pool) : catalog.data
+  const search = query.trim().toLocaleLowerCase('ru')
+  const shown = entries?.filter((g) => (g.title.toLocaleLowerCase('ru').includes(search) || g.description?.toLocaleLowerCase('ru').includes(search)) &&
+    (length === 0 || length === (g.hltbHours < 10 ? 1 : g.hltbHours <= 20 ? 2 : 3)))
 
   return (
     <div className="flex flex-col gap-4">
+      {isJudge && <nav aria-label="Пулы игр" className="flex flex-wrap gap-2">
+        {[{ key: '', title: 'Общий пул' }, ...specialGames].map(({ key, title }) =>
+          <button key={key} type="button" className="filter-pill" aria-pressed={pool === key}
+            onClick={() => { setSelectedPool(key); setEditing(null) }}>{title}</button>
+        )}
+      </nav>}
       <div className="flat-panel flex flex-wrap items-center justify-between gap-3">
         <Input type="search" className="text-xs sm:max-w-64" aria-label="Поиск игры" placeholder="Поиск игры..." value={query} onChange={(e) => setQuery(e.target.value)} />
         <div className="flex flex-wrap gap-1.5">
@@ -45,7 +58,7 @@ export function GamesTab() {
           </button>)}
         </div>
       </div>
-      {event.status === 'active' && deadline && <p className="text-sm text-sub">Приём игр до <span className="font-mono">{deadline.split('-').reverse().join('.')}</span> включительно (<span className="font-mono">UTC+2</span>).{closed && ' Срок истёк.'}</p>}
+      {!pool && event.status === 'active' && deadline && <p className="text-sm text-sub">Приём игр до <span className="font-mono">{deadline.split('-').reverse().join('.')}</span> включительно (МСК).{closed && ' Срок истёк.'}</p>}
       {event.status === 'active' && judgeOnly && !isJudge && <p>Игры в пул вносит судья от имени участников.</p>}
       {canWrite && (isJudge || !closed) && (
         <Card className="order-last">
@@ -57,10 +70,10 @@ export function GamesTab() {
           )}
           {atLimit && <p className="mb-3 text-sm text-muted">Лимит: {mine} из {limit}. Удалите свою игру, чтобы добавить другую.</p>}
           <GameForm
+            key={pool}
             participants={judgeOnly && isJudge ? event.members.filter((m) => m.isParticipant) : undefined}
-            disabled={games.isPending || games.isError || atLimit}
-            initial={emptyGame}
-            specialGames={isJudge ? specialGames : []}
+            disabled={catalog.isPending || catalog.isError || atLimit}
+            initial={{ ...emptyGame(), specialKey: pool }}
             submitLabel="Добавить"
             pending={add.isPending}
             error={add.error}
@@ -70,11 +83,11 @@ export function GamesTab() {
       )}
 
       {!isMember && !judgeOnly && !closed && event.status === 'active' && <p className="text-muted">Вступите в ивент, чтобы добавлять игры.</p>}
-      {games.isPending && <Loading />}
-      <ErrorText error={games.error ?? remove.error} />
-      {games.data?.length === 0 && <p className="text-muted">В пуле пока нет игр.</p>}
+      {catalog.isPending && <Loading />}
+      <ErrorText error={catalog.error ?? remove.error} />
+      {entries?.length === 0 && <p className="text-muted">В пуле пока нет игр.</p>}
 
-      {!!games.data?.length && !shown?.length && <p className="text-muted">Игры не найдены.</p>}
+      {!!entries?.length && !shown?.length && <p className="text-muted">Игры не найдены.</p>}
       <ul className="catalog-grid">
         {shown?.map((g) => (
           <li key={g.id} className={editing === g.id ? 'col-span-full' : undefined}>
@@ -83,8 +96,6 @@ export function GamesTab() {
               <Card>
                 <GameForm
                   initial={g}
-                  keepSpecial={judgeOnly && Boolean(g.specialKey)}
-                  specialGames={isJudge ? specialGames : []}
                   submitLabel="Сохранить"
                   pending={update.isPending}
                   error={update.error}
@@ -104,7 +115,6 @@ export function GamesTab() {
                 <p className="text-xs text-dim"><span className="font-mono">{g.year}</span> · от участника {g.addedByName}</p>
                 {g.description && <p className="whitespace-pre-wrap break-words text-xs text-sub">{g.description}</p>}
                 {isJudge && g.rating >= 1 && g.rating <= 10 && <Badge tone="amber">Проверьте шкалу рейтинга</Badge>}
-                {g.specialKey && <Badge tone="amber">особая</Badge>}
               </div>
               {canManage(g) && (
                   <div className="flex items-center gap-3 border-t border-base px-3.5">
@@ -134,9 +144,7 @@ export function GamesTab() {
 
 function GameForm({
   initial,
-  specialGames,
   participants,
-  keepSpecial = false,
   submitLabel,
   pending,
   error,
@@ -146,9 +154,7 @@ function GameForm({
 }: {
   disabled?: boolean
   initial: GameInput
-  keepSpecial?: boolean
   participants?: Member[]
-  specialGames: SpecialGame[]
   submitLabel: string
   pending: boolean
   error: Error | null
@@ -175,7 +181,7 @@ function GameForm({
     onSubmit({
       ...form, submittedBy: participants && !form.specialKey ? form.submittedBy : undefined,
       title: form.title.trim(), description: description === originalDescription ? undefined : description,
-    }, () => setForm({ ...emptyGame }))
+    }, () => setForm({ ...emptyGame(), specialKey: initial.specialKey }))
   }
 
   return (
@@ -206,18 +212,6 @@ function GameForm({
         <Field label="Обложка (ссылка на картинку)" hint="Необязательно, можно попросить судью" className="col-span-2 sm:col-span-4">
           <Input type="url" value={form.coverUrl} placeholder="https://…" onChange={(e) => set('coverUrl', e.target.value)} />
         </Field>
-        {specialGames.length > 0 && (
-          <Field label="Особая игра" hint="Не выпадает на колесе, её подставляет предмет">
-            <Select value={form.specialKey} onChange={(e) => set('specialKey', e.target.value)}>
-              {!keepSpecial && <option value="">Обычная игра</option>}
-              {specialGames.map((sg) => (
-                <option key={sg.key} value={sg.key}>
-                  {sg.title}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
         <div className="col-span-2 flex flex-col gap-2 sm:col-span-4">
           <ErrorText error={error} />
           <div className="flex gap-2">

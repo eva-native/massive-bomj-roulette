@@ -17,12 +17,12 @@ it('searches rules without changing their probability denominator; disabled item
   vi.stubGlobal('fetch', backend.fetch)
   renderApp('/e/lbr/rules')
   const heading = await screen.findByRole('heading', { name: 'effect' })
-  expect(within(heading.closest('article')!).getByText('шанс 25 %')).toBeInTheDocument()
-  expect(within(screen.getByRole('heading', { name: 'drop' }).closest('article')!).getByText('шанс 100 %')).toBeInTheDocument()
+  expect(within(heading.closest('article')!).getByText('шанс 20 %')).toBeInTheDocument()
+  expect(within(screen.getByRole('heading', { name: 'drop' }).closest('article')!).getByText('шанс 20 %')).toBeInTheDocument()
   screen.getAllByRole('article').forEach((el, i) => expect(within(el).getByRole('heading')).toHaveAccessibleName(['effect', 'off', 'bonus', 'drop'][i]))
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ПРАВИЛО EFFECT' } })
   expect(screen.getAllByRole('article')).toHaveLength(1)
-  expect(screen.getByText('шанс 25 %')).toBeInTheDocument()
+  expect(screen.getByText('шанс 20 %')).toBeInTheDocument()
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'нет такого' } })
   expect(screen.getByText('Ничего не найдено.')).toHaveAttribute('role', 'status')
 })
@@ -62,7 +62,7 @@ it('only turns HTTP movie titles into links', async () => {
   expect(screen.queryByRole('link', { name: 'javascript:alert(1)' })).not.toBeInTheDocument()
 })
 
-it('sends movie metadata and renders the shared server record', async () => {
+it('sends movie metadata and a poster URL and renders the shared server record', async () => {
   const backend = fakeBackend({ me: judge })
   backend.addEvent('lbr', 'ЛБР', judge)
   vi.stubGlobal('fetch', backend.fetch)
@@ -71,10 +71,12 @@ it('sends movie metadata and renders the shared server record', async () => {
   await user.type(await screen.findByLabelText('Название фильма'), 'Интерстеллар')
   await user.type(screen.getByLabelText('Год фильма'), '2014')
   await user.type(screen.getByLabelText('Оценка фильма'), '8.7')
+  await user.type(screen.getByLabelText('Ссылка на постер'), 'https://img.example/movie.jpg')
   await user.click(screen.getByRole('button', { name: 'Добавить фильм' }))
   expect(await screen.findByText('★ 8.7')).toBeInTheDocument()
   expect(backend.requests.find((r) => r.method === 'POST' && r.url.endsWith('/movies'))?.body)
-    .toEqual({ title: 'Интерстеллар', year: 2014, rating: 8.7 })
+    .toEqual({ title: 'Интерстеллар', year: 2014, rating: 8.7, posterUrl: 'https://img.example/movie.jpg' })
+  expect(screen.getByAltText('Обложка «Интерстеллар»')).toHaveAttribute('src', 'https://img.example/movie.jpg')
 })
 
 it('omits untouched movie metadata and sends null for an explicit clear', async () => {
@@ -192,8 +194,8 @@ it('hides the author edit button after submissions close', async () => {
   expect(screen.getByRole('button', { name: 'Удалить' })).toBeEnabled()
 })
 
-it('keeps special games outside the ordinary pool when edited in judge mode', async () => {
-  const effect = { ...item('smuta', 'effect', 1), specialGames: [{ key: 'smuta', title: 'Смута' }] }
+it('keeps private games outside the ordinary pool and saves them in the selected judge-only pool', async () => {
+  const effect = { ...item('smuta', 'effect', 1), specialGames: [{ key: 'smuta', title: 'Преисподняя' }] }
   const backend = fakeBackend({ me: judge, items: [effect] })
   backend.addEvent('lbr', 'ЛБР', judge, { games: [{ id: 7, title: 'Смута', hltbHours: 12, rating: 40, year: 2024, specialKey: 'smuta', basePoints: 12, addedBy: judge.id, addedByName: judge.name, coverUrl: '', description: null }] })
   const event = await (await backend.fetch('/api/events/lbr')).json() as EventDetail
@@ -201,8 +203,12 @@ it('keeps special games outside the ordinary pool when edited in judge mode', as
   vi.stubGlobal('fetch', backend.fetch)
   const user = userEvent.setup()
   renderApp('/e/lbr/games')
+  expect(screen.queryByText('Смута')).not.toBeInTheDocument()
+  await user.click(await screen.findByRole('button', { name: 'Преисподняя' }))
   await user.click(await screen.findByRole('button', { name: 'Изменить' }))
   const form = screen.getByRole('button', { name: 'Сохранить' }).closest('form')!
-  expect(await within(form).findByLabelText('Особая игра', { exact: false })).toHaveValue('smuta')
-  expect(within(form).queryByRole('option', { name: 'Обычная игра' })).not.toBeInTheDocument()
+  await user.type(within(form).getByLabelText('Название'), ' 2')
+  await user.click(within(form).getByRole('button', { name: 'Сохранить' }))
+  expect(await screen.findByText('Смута 2')).toBeInTheDocument()
+  expect(backend.requests.find((r) => r.method === 'PATCH' && r.url.endsWith('/games/7'))?.body).toMatchObject({ specialKey: 'smuta' })
 })

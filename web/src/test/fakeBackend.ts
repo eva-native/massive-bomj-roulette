@@ -149,7 +149,11 @@ export function fakeBackend(opts: { config?: AppConfig; me?: Me | null; items?: 
           })),
         )
       }
-      if (sub === 'games' && method === 'GET') return json(200, ev.games)
+      if (sub === 'games' && method === 'GET') {
+        const privatePool = url.endsWith('?private=1')
+        if (privatePool && !membership(ev.detail)?.isJudge) return json(403, { error: 'нет прав' })
+        return json(200, ev.games.filter((game) => Boolean(game.specialKey) === privatePool))
+      }
       if (sub === 'games' && method === 'POST') {
         const input = body as GameInput
         const g: Game = { id: nextId++, ...input, description: input.description ?? null, basePoints: input.hltbHours, addedBy: me!.id, addedByName: me!.name }
@@ -160,10 +164,16 @@ export function fakeBackend(opts: { config?: AppConfig; me?: Me | null; items?: 
         ev.games = ev.games.filter((g) => g.id !== Number(id))
         return new Response(null, { status: 204 })
       }
+      if (sub === 'games' && id && method === 'PATCH') {
+        const game = ev.games.find((entry) => entry.id === Number(id))
+        if (!game) return json(404, { error: 'не найдено' })
+        Object.assign(game, body)
+        return json(200, game)
+      }
       if (sub === 'movies' && method === 'GET') return json(200, ev.movies)
       if (sub === 'movies' && method === 'POST') {
         const input = body as MovieInput
-        const movie: Movie = { id: nextId++, title: input.title, year: input.year ?? null, rating: input.rating ?? null, addedBy: me!.id, addedByName: me!.name }
+        const movie: Movie = { id: nextId++, title: input.title, year: input.year ?? null, rating: input.rating ?? null, posterUrl: input.posterUrl, addedBy: me!.id, addedByName: me!.name }
         ev.movies.push(movie)
         return json(201, movie)
       }

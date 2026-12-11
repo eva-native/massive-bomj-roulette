@@ -185,7 +185,7 @@ func TestSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Settings.StartSpins != 4 || len(d.Settings.Weights) != 1 || len(d.Settings.Disabled) != 1 || d.Settings.WebhookURL == "" ||
+	if d.Settings.StartSpins != 3 || len(d.Settings.Weights) != 1 || len(d.Settings.Disabled) != 1 || d.Settings.WebhookURL == "" ||
 		len(d.Settings.Params) != 1 || d.Settings.Params["opaaa"]["points"] != 6 ||
 		d.Settings.GameWheelSeconds != 60 || d.Settings.ItemWheelSeconds != 30 || d.Settings.RecordPoints == nil || *d.Settings.RecordPoints != 3 ||
 		len(d.Settings.Icons) != 1 || d.Settings.Icons["opaaa"] != "https://img/opaaa.png" {
@@ -198,8 +198,6 @@ func TestSettings(t *testing.T) {
 	}
 
 	bad := []api.EventSettings{
-		{StartSpins: 0},
-		{StartSpins: 3, SpinsByHours: []api.SpinsRow{{MinHours: 10, Spins: 1}, {MinHours: 5, Spins: 2}}},
 		{StartSpins: 3, Weights: map[string]int{"nope": 1}},
 		{StartSpins: 3, Weights: map[string]int{"opaaa": -1}},
 		{StartSpins: 3, Disabled: []string{"nope"}},
@@ -274,7 +272,9 @@ func TestGames(t *testing.T) {
 		t.Fatalf("special game: %+v %v", smuta, err)
 	}
 	_, err = f.svc.AddGame(f.ctx, f.admin, "lbr", api.GameInput{Title: "Смута 2", HLTBHours: 1, Rating: 1, Year: 2024, SpecialKey: "smuta"})
-	expect(t, err, ErrConflict)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// The author or a judge may edit; others may not.
 	in.HLTBHours = 31
@@ -286,12 +286,21 @@ func TestGames(t *testing.T) {
 	if _, err := f.svc.UpdateGame(f.ctx, f.admin, "lbr", g.ID, in); err != nil {
 		t.Fatalf("judge edit: %v", err)
 	}
-	// Alice did not add the special game, so she cannot edit it.
+	// A guessed ID does not reveal the private game to a non-judge.
 	_, err = f.svc.UpdateGame(f.ctx, f.alice, "lbr", smuta.ID, api.GameInput{Title: "Смута", HLTBHours: 12, Rating: 40, Year: 2024})
+	expect(t, err, ErrNotFound)
+	expect(t, f.svc.DeleteGame(f.ctx, f.alice, "lbr", smuta.ID), ErrNotFound)
+	_, err = f.svc.PrivateGames(f.ctx, "lbr", f.alice)
 	expect(t, err, ErrForbidden)
+	_, err = f.svc.PrivateGames(f.ctx, "lbr", nil)
+	expect(t, err, ErrForbidden)
+	private, err := f.svc.PrivateGames(f.ctx, "lbr", f.admin)
+	if err != nil || len(private) != 2 {
+		t.Fatalf("private games = %+v, %v", private, err)
+	}
 
 	list, err := f.svc.Games(f.ctx, "lbr")
-	if err != nil || len(list) != 2 {
+	if err != nil || len(list) != 1 || list[0].ID != g.ID {
 		t.Fatalf("games = %+v, %v", list, err)
 	}
 
@@ -308,16 +317,24 @@ func TestMovies(t *testing.T) {
 	f.join(f.alice, "lbr")
 	f.join(f.bob, "lbr")
 
-	m, err := f.svc.AddMovie(f.ctx, f.alice, "lbr", api.MovieInput{Title: "Шрек"})
-	if err != nil {
-		t.Fatal(err)
+	poster := "https://img.example/shrek.jpg"
+	m, err := f.svc.AddMovie(f.ctx, f.alice, "lbr", api.MovieInput{Title: "Шрек", PosterURL: &poster})
+	if err != nil || m.PosterURL != poster {
+		t.Fatalf("add movie: %+v %v", m, err)
 	}
+	insecure := "http://img.example/shrek.jpg"
+	_, err = f.svc.UpdateMovie(f.ctx, f.alice, "lbr", m.ID, api.MovieInput{Title: "Шрек", PosterURL: &insecure})
+	expectInvalid(t, err)
 	_, err = f.svc.AddMovie(f.ctx, f.alice, "lbr", api.MovieInput{Title: ""})
 	expectInvalid(t, err)
 	_, err = f.svc.UpdateMovie(f.ctx, f.bob, "lbr", m.ID, api.MovieInput{Title: "Шрек 2"})
 	expect(t, err, ErrForbidden)
-	if m, err = f.svc.UpdateMovie(f.ctx, f.admin, "lbr", m.ID, api.MovieInput{Title: "Шрек 2"}); err != nil || m.Title != "Шрек 2" || m.AddedByName != "alice" {
+	if m, err = f.svc.UpdateMovie(f.ctx, f.admin, "lbr", m.ID, api.MovieInput{Title: "Шрек 2"}); err != nil || m.Title != "Шрек 2" || m.AddedByName != "alice" || m.PosterURL != poster {
 		t.Fatalf("judge edit: %+v %v", m, err)
+	}
+	clear := ""
+	if m, err = f.svc.UpdateMovie(f.ctx, f.admin, "lbr", m.ID, api.MovieInput{Title: m.Title, PosterURL: &clear}); err != nil || m.PosterURL != "" {
+		t.Fatalf("clear poster: %+v %v", m, err)
 	}
 	list, _ := f.svc.Movies(f.ctx, "lbr")
 	if len(list) != 1 {
@@ -505,7 +522,7 @@ func TestGameSubmissionModes(t *testing.T) {
 }
 
 func TestGameSubmissionDeadlineIncludesLastDay(t *testing.T) {
-	midnight := time.Date(2026, 11, 24, 0, 0, 0, 0, submissionZone)
+	midnight := time.Date(2026, 11, 23, 21, 0, 0, 0, time.UTC)
 	if submissionsClosed("2026-11-23", midnight.Add(-time.Nanosecond)) || !submissionsClosed("2026-11-23", midnight) || submissionsClosed("", midnight) {
 		t.Fatal("incorrect submission cutoff")
 	}
@@ -580,7 +597,7 @@ func TestJudgeCannotConvertSpecialGameToOrdinaryInJudgeMode(t *testing.T) {
 	in.SpecialKey = ""
 	_, err = f.svc.UpdateGame(f.ctx, f.admin, "lbr", g.ID, in)
 	expectInvalid(t, err)
-	games, err := f.svc.Games(f.ctx, "lbr")
+	games, err := f.svc.PrivateGames(f.ctx, "lbr", f.admin)
 	if err != nil || len(games) != 1 || games[0].SpecialKey != "smuta" {
 		t.Fatalf("special game after rejected edit: %+v, %v", games, err)
 	}

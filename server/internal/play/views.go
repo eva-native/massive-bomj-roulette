@@ -11,7 +11,7 @@ import (
 )
 
 var wheelNames = map[game.WheelKind]string{
-	game.WheelItems: "колесо эффектов и бонусов",
+	game.WheelItems: "колесо предметов",
 	game.WheelDrops: "колесо дроп-дебаффов",
 	game.WheelGames: "колесо игр",
 	game.WheelMovie: "киноколесо",
@@ -23,6 +23,7 @@ var sourceLabels = map[string]string{
 	game.SourceRecord:      "Рекорд",
 	game.SourceDropPenalty: "Дроп",
 	game.SourceAdjustment:  "Судейская поправка",
+	game.SourcePointGrant:  "Очки от судьи",
 }
 
 var useLabels = map[game.UseMode]string{
@@ -117,7 +118,7 @@ func (s *Service) turnView(ss *session, t *game.Turn, entries []game.Entry) api.
 		if st == cur {
 			c := sv
 			tv.Current = &c
-			if st.Kind == game.StepChooseGame && len(c.Options) == 0 {
+			if sv.Kind == string(game.StepChooseGame) && len(c.Options) == 0 {
 				tv.Waiting = "Нет доступных игр для выбора: пополните пул или попросите судью проверить ход"
 			}
 		}
@@ -137,10 +138,15 @@ func (s *Service) turnView(ss *session, t *game.Turn, entries []game.Entry) api.
 		}
 	}
 
-	if cur != nil && isSpin(cur.Kind) {
+	if cur != nil && tv.Current != nil && isSpin(game.StepKind(tv.Current.Kind)) {
+		tv.PrivateGamePool = tv.Current.Kind == string(game.StepSpinGame) && s.eng.HasPrivateGamePool(ss.st, t)
 		kind, sectors, err := s.eng.Wheel(ss.st, t.Player, cur.ID)
 		if err != nil {
-			tv.Waiting = emptyWheelHint(kind, cur.Kind)
+			if tv.PrivateGamePool {
+				tv.Waiting = "В закрытом пуле нет доступных игр. Попросите судью пополнить его."
+			} else {
+				tv.Waiting = emptyWheelHint(kind, cur.Kind)
+			}
 		} else {
 			wv, _ := s.wheelView(kind, sectors, cur.ID)
 			tv.Wheel = &wv
@@ -186,6 +192,9 @@ func wheelOrder(stepID int64, n int) []int {
 const wheelSalt = 0x6d6272
 
 func (s *Service) sectorView(sec game.Sector) api.Sector {
+	if sec.Private {
+		return api.Sector{Label: "Скрытая игра", Weight: sec.Weight}
+	}
 	out := api.Sector{Label: sec.Label, Weight: sec.Weight}
 	if d := s.def(sec.DefID); d != nil {
 		out.Kind, out.DefID = string(d.Kind), d.ID
@@ -209,7 +218,8 @@ func emptyWheelHint(_ game.WheelKind, step game.StepKind) string {
 }
 
 func (s *Service) stepView(ss *session, t *game.Turn, st *game.Step) api.StepView {
-	sv := api.StepView{ID: st.ID, Kind: string(st.Kind), Done: st.Done, Options: []api.Option{}}
+	kind := s.eng.StepKind(ss.st, t, st)
+	sv := api.StepView{ID: st.ID, Kind: string(kind), Done: st.Done, Options: []api.Option{}}
 	if st.CreatedBy != 0 {
 		if it := ss.st.Item(st.CreatedBy); it != nil {
 			if d := s.def(it.DefID); d != nil {
@@ -218,7 +228,7 @@ func (s *Service) stepView(ss *session, t *game.Turn, st *game.Step) api.StepVie
 		}
 	}
 	if st.Done {
-		switch st.Kind {
+		switch kind {
 		case game.StepSpinItems, game.StepSpinDrop, game.StepChooseItem:
 			if it := ss.st.Item(st.Result); it != nil {
 				if d := s.def(it.DefID); d != nil {
@@ -235,7 +245,7 @@ func (s *Service) stepView(ss *session, t *game.Turn, st *game.Step) api.StepVie
 			sv.Result = ss.name(game.PlayerID(st.Result))
 		}
 	}
-	switch st.Kind {
+	switch kind {
 	case game.StepChooseItem:
 		available := s.eng.ItemOptions(ss.st, t, st)
 		for i, id := range st.ItemChoices {
@@ -276,8 +286,12 @@ func (s *Service) playthroughView(ss *session, pt *game.Playthrough, entries []g
 	if pt.EffectsSnapshot != nil {
 		v.Effects = make([]api.ReportEffect, 0, len(pt.EffectsSnapshot))
 		for _, effect := range pt.EffectsSnapshot {
+			concept := effect.Concept
+			if def := s.def(effect.DefID); concept == "" && def != nil {
+				concept = def.Concept
+			}
 			v.Effects = append(v.Effects, api.ReportEffect{
-				ItemID: effect.ItemID, DefID: effect.DefID, Name: effect.Name, Kind: string(effect.Kind), Blocked: effect.Blocked,
+				ItemID: effect.ItemID, DefID: effect.DefID, Name: effect.Name, Kind: string(effect.Kind), Blocked: effect.Blocked, Concept: concept,
 			})
 		}
 	}

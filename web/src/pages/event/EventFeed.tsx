@@ -10,8 +10,8 @@ const tones: Record<FeedType, string> = {
   Колесо: 'log-wheel', Предметы: 'log-item', Судья: 'log-judge',
 }
 
-export function EventFeed({ slug, timeZone, members, judge = false, onPlayer, hasBoard }: {
-  slug: string; timeZone: string; members: Member[]; judge?: boolean; onPlayer?: (id: number) => void; hasBoard?: (id: number) => boolean
+export function EventFeed({ slug, members, judge = false, onPlayer, hasBoard }: {
+  slug: string; members: Member[]; judge?: boolean; onPlayer?: (id: number) => void; hasBoard?: (id: number) => boolean
 }) {
   const feed = useActivityFeed(slug)
   const [now, setNow] = useState(() => Date.now())
@@ -75,7 +75,7 @@ export function EventFeed({ slug, timeZone, members, judge = false, onPlayer, ha
         const player = row.playerId
         return <li key={row.id} className="space-y-1.5 p-3 text-xs hover:bg-[var(--bg-hover)]">
           <div className="flex items-center gap-1.5">
-            <ActivityTime at={row.at} clock timeZone={timeZone} clockNow={now} />
+            <ActivityTime at={row.at} clock clockNow={now} />
             <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${tones[row.type]}`}>{row.type}</span>
             {row.delta != null && <span className="font-mono text-sub">{signed(row.delta)} очк.</span>}
           </div>

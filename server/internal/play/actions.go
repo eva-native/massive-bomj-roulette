@@ -388,8 +388,9 @@ type exportGame struct {
 
 type exportMovie struct {
 	*game.Movie
-	Year   *int32   `json:"year"`
-	Rating *float64 `json:"rating"`
+	Year      *int32   `json:"year"`
+	Rating    *float64 `json:"rating"`
+	PosterURL string   `json:"posterUrl,omitempty"`
 }
 
 type exportGrant struct {
@@ -475,18 +476,16 @@ func (s *Service) exportSnapshot(ctx context.Context, ss *session) (exportDoc, e
 	var settings api.EventSettings
 	_ = json.Unmarshal(ss.ev.Settings, &settings)
 	settings.WebhookURL = ""
-	if settings.JournalTimeZone == "" {
-		settings.JournalTimeZone = api.DefaultJournalTimeZone
-	}
+	settings.JournalTimeZone = api.DefaultJournalTimeZone
 	acts, err := listActivity(ctx, ss.q, ss.ev.ID, maxExportActivity, nil)
 	if err != nil {
 		return exportDoc{}, err
 	}
 	doc := exportDoc{
-		ExportedAt: time.Now().UTC(),
+		ExportedAt: time.Now().In(events.Moscow),
 		Event:      exportEvent{Slug: ss.ev.Slug, Title: ss.ev.Title, Status: ss.ev.Status, RulesVersion: ss.ev.RulesVersion, Settings: settings},
 		State: stateDoc{Turns: ss.st.Turns, Spins: ss.st.Spins, Items: ss.st.Items, Playthroughs: ss.st.Playthroughs,
-			WheelResets: ss.st.WheelResets, NextID: ss.st.NextID, NextSeq: ss.st.NextSeq, LegacyProofs: ss.legacyProofs},
+			WheelResets: ss.st.WheelResets, PointGrants: ss.st.PointGrants, NextID: ss.st.NextID, NextSeq: ss.st.NextSeq, LegacyProofs: ss.legacyProofs},
 		Activity: acts,
 		Grants:   []exportGrant{},
 	}
@@ -495,7 +494,7 @@ func (s *Service) exportSnapshot(ctx context.Context, ss *session) (exportDoc, e
 	}
 	for _, movie := range ss.st.Movies {
 		meta := ss.movieMetadata[movie.ID]
-		doc.Movies = append(doc.Movies, exportMovie{Movie: movie, Year: meta.Year, Rating: meta.Rating})
+		doc.Movies = append(doc.Movies, exportMovie{Movie: movie, Year: meta.Year, Rating: meta.Rating, PosterURL: meta.PosterURL})
 	}
 	grants, err := ss.q.ListGrants(ctx, ss.ev.ID)
 	if err != nil {
@@ -518,7 +517,7 @@ func (s *Service) exportSnapshot(ctx context.Context, ss *session) (exportDoc, e
 const maxExportActivity = 1_000_000
 
 var stepNames = map[game.StepKind]string{
-	game.StepSpinItems:    "колесо эффектов и бонусов",
+	game.StepSpinItems:    "колесо предметов",
 	game.StepSpinDrop:     "колесо дроп-дебаффов",
 	game.StepChoosePlayer: "выбор участника",
 	game.StepSpinGame:     "колесо игр",
@@ -694,14 +693,7 @@ func (s *Service) ActivityStats(ctx context.Context, slug, date string) (api.Act
 	if err != nil {
 		return api.ActivityStats{}, notFound(err)
 	}
-	var settings api.EventSettings
-	if err := json.Unmarshal(ev.Settings, &settings); err != nil {
-		return api.ActivityStats{}, err
-	}
-	loc, err := events.JournalLocation(settings.JournalTimeZone)
-	if err != nil {
-		return api.ActivityStats{}, err
-	}
+	loc := events.Moscow
 	if date == "" {
 		date = time.Now().In(loc).Format(time.DateOnly)
 	}

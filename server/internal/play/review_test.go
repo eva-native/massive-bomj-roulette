@@ -106,7 +106,7 @@ func TestJournalistMinimumReview(t *testing.T) {
 	f.addGame(f.alice, "A", 10, 80, 2015)
 	f.addGame(f.bob, "B", 10, 80, 2015)
 	for range 3 {
-		f.spin(f.alice, "reflex")
+		f.spin(f.alice, "ne_shturm")
 	}
 	first := f.spin(f.alice, "A").View.Turn
 	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, first.Current.ID, api.FinishRequest{Outcome: "dropped", Hours: 1, Review: "Кратко"}); err != nil {

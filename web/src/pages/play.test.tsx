@@ -351,7 +351,7 @@ describe('my turn', () => {
     const button = await screen.findByRole('button', { name: 'Крутить колесо' })
     expect(screen.getByTestId('wheel-rotor').compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // The board's wheel is the big one (the overlay keeps 320 px, see overlay.test.tsx).
-    expect(screen.getByRole('img', { name: /^Колесо эффектов и бонусов/ }).parentElement).toHaveClass('max-w-[420px]')
+    expect(screen.getByRole('img', { name: /^Колесо предметов/ }).parentElement).toHaveClass('max-w-[420px]')
     await user.click(button)
     expect(screen.getByRole('button', { name: 'Крутим…' })).toBeDisabled()
 
@@ -480,7 +480,7 @@ describe('my turn', () => {
     const outcome = screen.getByRole('radiogroup', { name: 'Итог' })
     // Each outcome says what it leads to before it is chosen.
     // With the points the server scored for each (the engine on a copy of the event, items included).
-    expect(within(outcome).getByRole('radio', { name: 'Дропнул' })).toHaveAccessibleDescription(/^−19 очков .+ одна крутка дроп-дебаффов/)
+    expect(within(outcome).getByRole('radio', { name: 'Дропнул' })).toHaveAccessibleDescription(/^−19 очков .+ от 1 до 3 круток дроп-дебаффов/)
     expect(within(outcome).getByRole('radio', { name: 'Прошёл' })).toHaveAccessibleDescription(/^\+44 очка при прохождении за HLTB База, скорость, возможный рекорд/)
     expect(within(outcome).getByRole('radio', { name: 'Тех. дроп' })).toHaveAccessibleDescription(/^0 очков /)
     await user.click(within(outcome).getByRole('radio', { name: 'Тех. дроп' }))
@@ -719,7 +719,26 @@ describe('my turn', () => {
 })
 
 describe('judge queue', () => {
-  it('confirms a finished game with a server preview and a zero-point override', async () => {
+  it('grants points from a separate form', async () => {
+    const backend = setup(judge)
+    await joinAs(backend, judge)
+    backend.on('GET', /\/queue$/, () => [])
+    backend.on('POST', /\/point-grants$/, () => undefined)
+    vi.stubGlobal('fetch', backend.fetch)
+    const user = userEvent.setup()
+    renderApp('/e/lbr/judge')
+
+    await user.selectOptions(await screen.findByLabelText('Получатель очков'), '2')
+    await user.type(screen.getByLabelText('Количество очков'), '10')
+    await user.type(screen.getByLabelText('Причина начисления'), 'Победа в покере')
+    await user.click(screen.getByRole('button', { name: 'Начислить' }))
+    await screen.findByText('Начислено: +10 очк.')
+    expect(backend.requests.find((r) => r.url.endsWith('/point-grants'))?.body).toEqual({
+      requestId: expect.any(String), targetUserId: 2, points: 10, reason: 'Победа в покере',
+    })
+  })
+
+  it('confirms a finished game with a server preview and no manual override field', async () => {
     const backend = setup(judge)
     backend.setMe(judge)
     const entry: QueueEntry = {
@@ -746,13 +765,11 @@ describe('judge queue', () => {
     const card = (await screen.findByText(/прошёл · 25 ч/)).closest('article')!
     expect(within(card).getByText(/★ 9\/10/)).toBeInTheDocument()
     expect(within(card).getByText(/за игру 49 очк. · изменение общего счёта \+45/)).toBeInTheDocument()
-    await user.type(within(card).getByLabelText('Очки за игру по решению судьи'), '0')
-    expect(within(card).getByRole('button', { name: 'Подтвердить' })).toBeDisabled()
-    await user.type(within(card).getByLabelText('Причина поправки'), 'Решение судьи')
+    expect(within(card).queryByLabelText('Очки за игру по решению судьи')).not.toBeInTheDocument()
     await user.click(within(card).getByRole('button', { name: 'Подтвердить' }))
 
     expect(await screen.findByText('Очередь заявок пуста.')).toBeInTheDocument()
-    expect(backend.requests.find((r) => r.url.endsWith('/confirm'))?.body).toEqual({ accept: true, revision: 12, pointsOverride: 0, reason: 'Решение судьи' })
+    expect(backend.requests.find((r) => r.url.endsWith('/confirm'))?.body).toEqual({ accept: true, revision: 12 })
   })
 })
 
@@ -928,7 +945,7 @@ describe('steps of the turn', () => {
     const chips = within(await screen.findByRole('list', { name: 'Шаги хода' })).getAllByRole('listitem').map((li) => li.textContent)
     expect(chips).toEqual(['Эффекты и бонусы · 2 из 3', 'Колесо игр · от «Внезапный ДЭБ»', 'Прохождение'])
     expect(screen.getByText('Уже выпало: Зарплата')).toBeInTheDocument()
-    expect(screen.getByText('Крутка 2 из 3 · колесо эффектов и бонусов')).toBeInTheDocument()
+    expect(screen.getByText('Крутка 2 из 3 · колесо предметов')).toBeInTheDocument()
   })
 
   it('show a started group as started while the turn waits for the judge, not as one ahead', async () => {

@@ -3,7 +3,7 @@ import { Link, useBlocker } from 'react-router'
 import { inviteLink, useItems, useNewInvite, useUpdateEvent, useUpdateMemberProfile } from '@/api/events'
 import { exportUrl, useFinishEvent } from '@/api/play'
 import { useMe } from '@/api/hooks'
-import { DefaultJournalTimeZone, type EventDetail, type ItemDef, type Member, type SpinsRow } from '@/api/types.gen'
+import type { EventDetail, ItemDef, Member } from '@/api/types.gen'
 import { Button } from '@/components/Button'
 import { buttonClass } from '@/components/buttonClass'
 import { ItemIcon } from '@/components/ItemIcon'
@@ -144,10 +144,7 @@ type ItemRow = { weight: number; enabled: boolean; params: Record<string, number
 function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }) {
   const update = useUpdateEvent(event.slug)
   const [title, setTitle] = useState(event.title)
-  const [startSpins, setStartSpins] = useState(event.settings.startSpins)
-  const [rows, setRows] = useState<SpinsRow[]>(event.settings.spinsByHours)
   const [webhook, setWebhook] = useState(event.settings.webhookUrl ?? '')
-  const [journalTimeZone, setJournalTimeZone] = useState(event.settings.journalTimeZone ?? DefaultJournalTimeZone)
   const [gameWheel, setGameWheel] = useState(event.settings.gameWheelSeconds)
   const [itemWheel, setItemWheel] = useState(event.settings.itemWheelSeconds)
   const [recordPoints, setRecordPoints] = useState(event.settings.recordPoints ?? DEFAULT_RECORD_POINTS)
@@ -171,7 +168,7 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
       items.map((it) => [it.id, { weight: it.weight, enabled: it.enabled, params: Object.fromEntries(it.params.map((p) => [p.name, p.value])) }]),
     ),
   )
-  const snapshot = JSON.stringify({ title, startSpins, rows, webhook, journalTimeZone, gameWheel, itemWheel, recordPoints, maxGames, judgeSubmissions, deadline, inviteOnly, icons, itemRows })
+  const snapshot = JSON.stringify({ title, webhook, gameWheel, itemWheel, recordPoints, maxGames, judgeSubmissions, deadline, inviteOnly, icons, itemRows })
   const [savedSnapshot, setSavedSnapshot] = useState(snapshot)
   const [saved, setSaved] = useState(false)
   const dirty = snapshot !== savedSnapshot
@@ -185,7 +182,6 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
 
-  const setRow = (i: number, patch: Partial<SpinsRow>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)))
   const setItem = (id: string, patch: Partial<ItemRow>) =>
     setItemRows((m) => ({ ...m, [id]: { ...(m[id] ?? { weight: 1, enabled: true, params: {} }), ...patch } }))
   const num = (v: string) => (v === '' ? 0 : Number(v))
@@ -213,13 +209,12 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
       {
         title,
         settings: {
-          startSpins,
-          spinsByHours: rows,
+          startSpins: event.settings.startSpins,
+          spinsByHours: event.settings.spinsByHours,
           weights,
           disabled,
           params,
           webhookUrl: webhook,
-          journalTimeZone: journalTimeZone.trim() || DefaultJournalTimeZone,
           gameWheelSeconds: gameWheel,
           itemWheelSeconds: itemWheel,
           recordPoints,
@@ -244,9 +239,6 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
         <Field label="Вебхук Discord" hint="Сюда придут уведомления о крутках и итогах. Видят только судьи.">
           <Input value={webhook} placeholder="https://discord.com/api/webhooks/…" onChange={(e) => setWebhook(e.target.value)} />
         </Field>
-        <Field label="Часовой пояс журнала" hint="Название IANA, например Europe/Moscow. Определяет границы суток в счётчике; срок приёма игр не меняется.">
-          <Input value={journalTimeZone} placeholder={DefaultJournalTimeZone} onChange={(e) => setJournalTimeZone(e.target.value)} />
-        </Field>
       </Card>
 
       <Card id="settings-pool" className="flex flex-col gap-3">
@@ -257,7 +249,7 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
             <option value="judge">Только судья (игры — от имени участников)</option>
           </Select>
         </Field>
-        <Field label="Последний день приёма игр" hint="Включительно, по калининградскому времени (UTC+2). Без даты срок не ограничен. Судья может добавлять игры после срока.">
+        <Field label="Последний день приёма игр" hint="Включительно, по московскому времени (МСК). Без даты срок не ограничен. Судья может добавлять игры после срока.">
           <Input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
         </Field>
         <Field label="Игр на участника" hint="Лимит действует и при добавлении от имени участника. 0 — без ограничений." className="max-w-56">
@@ -292,34 +284,12 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
       </Card>
 
       <Card id="settings-spins" className="flex flex-col gap-3">
-        <h2 className="font-semibold">Крутки колеса эффектов и бонусов</h2>
-        <Field label="В начале ивента" className="max-w-40">
-          <Input type="number" min={1} max={20} value={startSpins} onChange={(e) => setStartSpins(num(e.target.value))} />
-        </Field>
-        <div className="flex flex-col gap-2 text-sm">
-          <p className="font-medium">После пройденной игры, по часам HLTB</p>
-          <p className="text-xs text-muted">Работает последняя строка, где «от часов» не больше часов игры. Без строк — 1 крутка.</p>
-          {rows.map((r, i) => (
-            <div key={i} className="flex flex-wrap items-end gap-2">
-              <Field label="От часов" className="w-32">
-                <Input type="number" min={0} value={r.minHours} onChange={(e) => setRow(i, { minHours: num(e.target.value) })} />
-              </Field>
-              <Field label="Круток" className="w-32">
-                <Input type="number" min={0} max={20} value={r.spins} onChange={(e) => setRow(i, { spins: num(e.target.value) })} />
-              </Field>
-              <Button variant="secondary" onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>
-                Убрать
-              </Button>
-            </div>
-          ))}
-          <Button
-            variant="secondary"
-            className="self-start"
-            onClick={() => setRows((rs) => [...rs, { minHours: (rs.at(-1)?.minHours ?? -10) + 10, spins: (rs.at(-1)?.spins ?? 0) + 1 }])}
-          >
-            Добавить строку
-          </Button>
-        </div>
+        <h2 className="font-semibold">Крутки колёс предметов</h2>
+        <ul className="space-y-1 text-sm text-sub">
+          <li>На старте: 3 крутки общего колеса.</li>
+          <li>После прохождения: 2 / 4 / 6 круток по часам HLTB.</li>
+          <li>После дропа: 1 / 2 / 3 крутки дроп-дебаффов по подтверждённому времени.</li>
+        </ul>
       </Card>
 
       <Card id="settings-items" className="flex flex-col gap-4">

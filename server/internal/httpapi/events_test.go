@@ -105,7 +105,7 @@ func TestEventsAPI(t *testing.T) {
 	settings := api.EventSettings{StartSpins: 5}
 	bob.do("PATCH", "/api/events/lbr", api.UpdateEventRequest{Settings: &settings}, http.StatusForbidden, nil)
 	admin.do("PATCH", "/api/events/lbr", api.UpdateEventRequest{Settings: &settings}, http.StatusOK, &ev)
-	if ev.Settings.StartSpins != 5 {
+	if ev.Settings.StartSpins != 3 {
 		t.Fatalf("settings = %+v", ev.Settings)
 	}
 	var items []api.ItemDef

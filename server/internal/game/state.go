@@ -40,12 +40,8 @@ type Movie struct {
 
 // Settings are per-event rule parameters.
 type Settings struct {
-	StartSpins int // spins of the effects-and-bonuses wheel at the start of the event
-	// SpinsByHours gives the number of spins after a completed game by its HLTB
-	// hours: the last row with MinHours <= hours wins. Empty means 1 spin.
-	SpinsByHours []SpinsRow
-	Weights      map[string]int  // item weight overrides by def id
-	Disabled     map[string]bool // items switched off for this event
+	Weights  map[string]int  // item weight overrides by def id
+	Disabled map[string]bool // items switched off for this event
 	// Params override item parameters: def id → param name → value.
 	Params map[string]map[string]int
 	// RecordPoints for the fastest completion of a game; nil means the default.
@@ -73,19 +69,15 @@ func (s Settings) Param(d *Def, name string) int {
 	panic(fmt.Sprintf("game: item %s has no param %q", d.ID, name))
 }
 
-type SpinsRow struct {
-	MinHours int
-	Spins    int
-}
-
-func (s Settings) spinsAfter(hours int) int {
-	n := 1
-	for _, r := range s.SpinsByHours {
-		if hours >= r.MinHours {
-			n = r.Spins
-		}
+func dropSpins(hours float64) int {
+	switch {
+	case hours < 10:
+		return 1
+	case hours <= 20:
+		return 2
+	default:
+		return 3
 	}
-	return n
 }
 
 type TurnReason string
@@ -161,10 +153,11 @@ const (
 
 // Sector is one slot of a wheel. Item wheels fill DefID, game and movie wheels fill ID.
 type Sector struct {
-	ID     int64
-	DefID  string
-	Label  string
-	Weight int
+	Private bool `json:",omitempty"` // do not publish the identity on the wheel
+	ID      int64
+	DefID   string
+	Label   string
+	Weight  int
 }
 
 // Spin is a snapshot of a wheel at spin time and its result.
@@ -219,6 +212,7 @@ type ReportEffect struct {
 	Name    string `json:"name"`
 	Kind    Kind   `json:"kind"`
 	Blocked bool   `json:"blocked"`
+	Concept string `json:"concept,omitempty"`
 }
 
 type ScoreAdjustment struct {
@@ -282,9 +276,19 @@ type State struct {
 	Items        []*Item
 	Playthroughs []*Playthrough
 	WheelResets  []WheelReset
+	PointGrants  []PointGrant
 
 	NextID  int64
 	NextSeq int64
+}
+
+// PointGrant is a judge's award independent of any game or item.
+type PointGrant struct {
+	RequestID string
+	Player    PlayerID
+	Judge     PlayerID
+	Points    int
+	Reason    string
 }
 
 // WheelReset returns a player's finished games to their wheel («Сделка»).
@@ -308,15 +312,6 @@ func (s *State) Player(id PlayerID) *Player {
 func (s *State) Game(id int64) *Game {
 	for _, g := range s.Games {
 		if g.ID == id {
-			return g
-		}
-	}
-	return nil
-}
-
-func (s *State) GameBySpecialKey(key string) *Game {
-	for _, g := range s.Games {
-		if g.SpecialKey == key {
 			return g
 		}
 	}
