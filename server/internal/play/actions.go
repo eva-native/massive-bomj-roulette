@@ -473,10 +473,11 @@ func (s *Service) exportSnapshot(ctx context.Context, ss *session) (exportDoc, e
 			return exportDoc{}, err
 		}
 	}
-	var settings api.EventSettings
-	_ = json.Unmarshal(ss.ev.Settings, &settings)
+	settings, err := events.DecodeSettings(ss.ev.Settings)
+	if err != nil {
+		return exportDoc{}, err
+	}
 	settings.WebhookURL = ""
-	settings.JournalTimeZone = api.DefaultJournalTimeZone
 	acts, err := listActivity(ctx, ss.q, ss.ev.ID, maxExportActivity, nil)
 	if err != nil {
 		return exportDoc{}, err

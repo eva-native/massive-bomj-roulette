@@ -31,7 +31,7 @@ func poolWriteSettings(ev db.Event, m db.EventMember) (api.EventSettings, error)
 	if !m.IsParticipant && !m.IsJudge {
 		return api.EventSettings{}, fmt.Errorf("%w: сначала присоединитесь к ивенту", ErrForbidden)
 	}
-	settings, err := decodeSettings(ev.Settings)
+	settings, err := DecodeSettings(ev.Settings)
 	if err != nil {
 		return api.EventSettings{}, err
 	}

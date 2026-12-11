@@ -269,7 +269,7 @@ func (c *Catalog) All() []*Def { return c.order }
 // 4: selected item wheels, matching-title rerolls, shared scores and inventory awards.
 // 5: rewinds release alphabet filters and replacement spins honor forced choices.
 // 8: recover empty game choices narrowed by Alphabet.
-const engineRules = 9 // duration-based turns, mixed wheel and private game pools
+const engineRules = 10 // the Deal can rewind a private spin that replaced a game choice
 
 // Fingerprint identifies this version of the rules: the engine's rules, item
 // texts, flags, fields, parameters and the mechanics' type and settings. It

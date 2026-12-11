@@ -7,4 +7,4 @@ ALTER TABLE movies ADD COLUMN poster_url text NOT NULL DEFAULT '';
 -- Downgrade fails without discarding data if a pool contains multiple entries.
 ALTER TABLE movies DROP COLUMN poster_url;
 DROP INDEX games_pool_idx;
-CREATE INDEX games_special_key_idx ON games (event_id, special_key) WHERE special_key IS NOT NULL;
+CREATE UNIQUE INDEX games_special_key_idx ON games (event_id, special_key) WHERE special_key IS NOT NULL;

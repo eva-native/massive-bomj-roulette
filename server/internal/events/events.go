@@ -205,7 +205,7 @@ func (s *Service) Get(ctx context.Context, slug string, u *auth.User) (api.Event
 	if err != nil {
 		return api.EventDetail{}, err
 	}
-	settings, err := decodeSettings(ev.Settings)
+	settings, err := DecodeSettings(ev.Settings)
 	if err != nil {
 		return api.EventDetail{}, err
 	}
@@ -252,7 +252,7 @@ func (s *Service) Update(ctx context.Context, u *auth.User, slug string, req api
 		if err != nil {
 			return err
 		}
-		cur, err := decodeSettings(ev.Settings)
+		cur, err := DecodeSettings(ev.Settings)
 		if err != nil {
 			return err
 		}
@@ -294,7 +294,7 @@ func (s *Service) Join(ctx context.Context, u *auth.User, slug, invite string) (
 		if ev.Status != StatusActive {
 			return fmt.Errorf("%w: ивент завершён", ErrConflict)
 		}
-		settings, err := decodeSettings(ev.Settings)
+		settings, err := DecodeSettings(ev.Settings)
 		if err != nil {
 			return err
 		}
@@ -318,7 +318,7 @@ func (s *Service) NewInvite(ctx context.Context, u *auth.User, slug string) (api
 		if err != nil {
 			return err
 		}
-		settings, err := decodeSettings(ev.Settings)
+		settings, err := DecodeSettings(ev.Settings)
 		if err != nil {
 			return err
 		}
@@ -418,7 +418,7 @@ func (s *Service) Items(ctx context.Context, slug string) ([]api.ItemDef, error)
 	if err != nil {
 		return nil, err
 	}
-	settings, err := decodeSettings(ev.Settings)
+	settings, err := DecodeSettings(ev.Settings)
 	if err != nil {
 		return nil, err
 	}
@@ -455,7 +455,8 @@ func (s *Service) Items(ctx context.Context, slug string) ([]api.ItemDef, error)
 
 // --- settings -----------------------------------------------------------------
 
-func decodeSettings(raw []byte) (api.EventSettings, error) {
+// DecodeSettings reads stored event settings and applies the current rules and defaults.
+func DecodeSettings(raw []byte) (api.EventSettings, error) {
 	var st api.EventSettings
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &st); err != nil {

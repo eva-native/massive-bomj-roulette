@@ -271,6 +271,42 @@ func TestDevilDealRerollsTheGameAndResetsTheWheel(t *testing.T) {
 	}
 }
 
+func TestDevilDealRerollsPrivateSpinInsteadOfForcedChoice(t *testing.T) {
+	sc := newScenario(t)
+	a := sc.player("Алиса")
+	sc.addGame("Средняя игра", 15, 80, 2015, a)
+	sc.addGame("Обычная игра", 10, 80, 2015, a)
+	sc.s.AddGame(game.Game{Title: "Первая игра из Преисподней", SpecialKey: "smuta"})
+	sc.s.AddGame(game.Game{Title: "Вторая игра из Преисподней", SpecialKey: "smuta"})
+
+	startGame(sc, a, "Средняя игра")
+	sc.play(a, game.OutcomeCompleted, 15)
+	spinItems(sc, a, "putin_vote", "lucky_wheel", "smuta", "devil_deal")
+	step := sc.step(a)
+	if step.Kind != game.StepChooseGame || sc.e.StepKind(sc.s, sc.s.CurrentTurn(a), step) != game.StepSpinGame {
+		t.Fatalf("private spin did not replace the forced choice: %+v", step)
+	}
+	sc.spin(a, "Первая игра из Преисподней")
+	stepID, spinID, playthroughID := step.ID, step.SpinID, sc.playthrough(a).ID
+	sc.roundTrip()
+
+	sc.mustUse(a, "devil_deal")
+	turn := sc.s.CurrentTurn(a)
+	step = sc.step(a)
+	if step.ID != stepID || step.Kind != game.StepChooseGame || step.SpinID != 0 ||
+		sc.e.StepKind(sc.s, turn, step) != game.StepSpinGame {
+		t.Fatalf("rewound private spin = %+v", step)
+	}
+	if !sc.s.Spin(spinID).Voided || sc.s.Playthrough(playthroughID) != nil {
+		t.Fatal("the old spin and playthrough must be undone")
+	}
+	sc.expectWheel(a, "Первая игра из Преисподней", "Вторая игра из Преисподней")
+	sc.spin(a, "Вторая игра из Преисподней")
+	if got := sc.currentGame(a); got != "Вторая игра из Преисподней" {
+		t.Fatalf("game after reroll = %q", got)
+	}
+}
+
 func TestRerollUndoesTheLastSpin(t *testing.T) {
 	sc := newScenario(t)
 	a := sc.player("Алиса")
@@ -407,10 +443,17 @@ func TestPutinVoteForcesLuckyWheel(t *testing.T) {
 	sc.addGame("G1", 10, 80, 2015, a)
 	g2 := sc.addGame("G2", 10, 80, 2015, a)
 
-	spinItems(sc, a, "putin_vote", "lucky_wheel", "ne_shturm")
+	spinItems(sc, a, "putin_vote", "lucky_wheel", "devil_deal")
 	sc.expectSteps(a, game.StepChooseGame, game.StepPlay) // the game spin became a choice
 	sc.choose(a, g2.ID)
 	if got := sc.currentGame(a); got != "G2" {
 		t.Fatalf("game = %q, want G2", got)
 	}
+	if err := sc.use(a, "devil_deal"); err == nil || err.Error() != "игра ещё не выпала" {
+		t.Fatalf("the Deal must not rewind an ordinary choice: %v", err)
+	}
+	if _, err := sc.e.UndoLastStep(sc.s, sc.judge, a); err != nil {
+		t.Fatal(err)
+	}
+	sc.expectSteps(a, game.StepChooseGame, game.StepPlay)
 }

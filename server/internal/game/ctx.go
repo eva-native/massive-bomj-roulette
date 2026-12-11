@@ -263,7 +263,7 @@ func (u *UseOps) RedoLastSpin() error {
 // spins and choices and the playthrough if it was already created.
 func (u *UseOps) RedoGameSpin() error {
 	for _, st := range u.turn.Steps {
-		if st.Kind == StepSpinGame && st.Done {
+		if st.Done && u.r.e.StepKind(u.r.s, u.turn, st) == StepSpinGame {
 			return u.r.rewindTo(u.turn, st)
 		}
 	}

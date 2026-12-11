@@ -3,6 +3,7 @@ package play
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -559,6 +560,44 @@ func TestLuckyChoiceRecoversDeletedAlphabetOption(t *testing.T) {
 	v, err = f.play.Choose(f.ctx, "lbr", f.alice, step.ID, arrow.ID)
 	if err != nil || v.Turn.Playthrough.GameID != arrow.ID {
 		t.Fatalf("recovered choice = %+v, %v", v.Turn, err)
+	}
+}
+
+func TestExportNormalizesLegacySpinSettings(t *testing.T) {
+	f := newFixture(t)
+	const webhook = "https://discord.com/api/webhooks/1/secret"
+	if _, err := f.st.Pool.Exec(f.ctx, `UPDATE events SET settings = $1 WHERE slug = 'lbr'`, []byte(`{
+		"startSpins": 1,
+		"spinsByHours": [{"minHours": 0, "spins": 1}, {"minHours": 20, "spins": 3}],
+		"journalTimeZone": "UTC",
+		"webhookUrl": "`+webhook+`"
+	}`)); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := f.events.Get(f.ctx, "lbr", f.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tiers := []api.SpinsRow{{MinHours: 0, Spins: 2}, {MinHours: 10, Spins: 4}, {MinHours: 21, Spins: 6}}
+	if detail.Settings.StartSpins != 3 || !reflect.DeepEqual(detail.Settings.SpinsByHours, tiers) ||
+		detail.Settings.WebhookURL != webhook {
+		t.Fatalf("event API settings = %+v", detail.Settings)
+	}
+	raw, err := f.play.Export(f.ctx, "lbr", f.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "webhookUrl") || strings.Contains(string(raw), webhook) {
+		t.Fatal("export contains the webhook URL")
+	}
+	var doc exportDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	want := detail.Settings
+	want.WebhookURL = ""
+	if !reflect.DeepEqual(doc.Event.Settings, want) {
+		t.Fatalf("export settings = %+v, want %+v", doc.Event.Settings, want)
 	}
 }
 
