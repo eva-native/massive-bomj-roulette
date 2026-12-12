@@ -109,7 +109,8 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
   const groups = turn ? stepGroups(turn) : []
   const sharedHint = canUse ? sharedPocketHint(view.pocket) : null
   const currentGame = turn?.playthrough
-  const catalogGame = games?.find((game) => game.id === currentGame?.gameId)
+  // Older frozen boards may only have a rating in the public catalogue.
+  const catalogRating = currentGame?.catalogRating ?? games?.find((game) => game.id === currentGame?.gameId)?.rating
   const playing = Boolean(currentGame && (!turn?.current || turn.current.kind === 'play'))
   const activePlay = active && turn?.current?.kind === 'play' && currentGame && !turn.waiting && view.canAct
   const result = spinning?.done && sameTurnStep(turn, spinning.result.view.turn) ? spinning.result.label : null
@@ -173,8 +174,8 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
         {!!onGame.length && effects}
       </> : <>
         {currentGame?.rejected && <p role="status" className="text-sm text-danger">Судья отклонил итог{currentGame.rejectReason ? `: ${currentGame.rejectReason}` : ''}.{activePlay && ' Исправьте и отправьте снова.'}</p>}
-        {activePlay && turn?.current ? <PlayStep event={event} view={view} playthrough={currentGame} rating={catalogGame?.rating} stepId={turn.current.id} effects={effects} /> : <>
-          {currentGame && <PlayingPanel playthrough={currentGame} rating={catalogGame?.rating} timer={<OtherPlayTime slug={event.slug} playerId={view.player.id} active={active} />} effects={effects} />}
+        {activePlay && turn?.current ? <PlayStep event={event} view={view} playthrough={currentGame} rating={catalogRating} stepId={turn.current.id} effects={effects} /> : <>
+          {currentGame && <PlayingPanel playthrough={currentGame} rating={catalogRating} timer={<OtherPlayTime slug={event.slug} playerId={view.player.id} active={active} />} effects={effects} />}
           {turn?.waiting && <TurnWaiting>{turn.waiting}</TurnWaiting>}
           {decision && <Card className="p-0"><JudgeDecision entry={decision} /></Card>}
         </>}
@@ -709,7 +710,10 @@ function HistoryItem({ item, icons }: { item: ReportEffect; icons: Record<string
     {item.concept ? <>
       <button type="button" className="text-left text-xs font-medium" aria-controls={descriptionId} aria-expanded={show}
         onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setPreview(true) }}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (open) setPreview(false)
+          setOpen(!open)
+        }}
         onKeyDown={(e) => { if (e.key === 'Escape') { setPreview(false); setOpen(false) } }}>{name}</button>
       <div id={descriptionId} hidden={!show} className="mt-2">
         <ItemIcon defId={item.defId} kind={item.kind} icons={icons} size="lg" />

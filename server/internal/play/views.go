@@ -282,6 +282,7 @@ func (s *Service) playthroughView(ss *session, pt *game.Playthrough, entries []g
 		v.HLTBHours = g.HLTB
 		v.BasePoints = game.BasePoints(*g)
 		v.CoverURL = ss.covers[g.ID]
+		v.CatalogRating = &g.Rating
 	}
 	if pt.EffectsSnapshot != nil {
 		v.Effects = make([]api.ReportEffect, 0, len(pt.EffectsSnapshot))

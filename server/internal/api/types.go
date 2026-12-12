@@ -307,6 +307,8 @@ type PlaythroughView struct {
 	Rejected     bool           `json:"rejected,omitempty"`
 	RejectReason string         `json:"rejectReason,omitempty"`
 	Points       int            `json:"points"`
+	// CatalogRating is the selected game's catalogue rating on a 0–100 scale.
+	CatalogRating *int `json:"catalogRating,omitempty" tstype:"number"`
 	// TimerMs is the time the player saved with the timer; set in the
 	// judge's queue to compare with the hours.
 	TimerMs int64 `json:"timerMs"`

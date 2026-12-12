@@ -70,7 +70,10 @@ export function ItemCard({
       {compact && <button type="button" className="surface grid w-full place-items-center border-b border-base p-3"
         aria-label={`Описание: ${item.name}`} aria-controls={ruleId} aria-expanded={showRule}
         onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setPreview(true) }}
-        onClick={() => setExpanded(!expanded)}
+        onClick={() => {
+          if (expanded) setPreview(false)
+          setExpanded(!expanded)
+        }}
         onKeyDown={(e) => { if (e.key === 'Escape') { setExpanded(false); setPreview(false) } }}>
         <ItemIcon defId={item.defId} kind={item.kind} icons={event.settings.icons} size={showRule ? 'lg' : 'md'} />
       </button>}

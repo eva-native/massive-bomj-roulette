@@ -285,6 +285,24 @@ it.each<{ settings: Partial<EventSettings>; hint: string }>([
 })
 
 describe('my turn', () => {
+  it('shows the catalogue rating of the game drawn from a private pool', async () => {
+    const backend = setup(alice)
+    await joinAs(backend, alice)
+    backend.on('GET', /\/games$/, () => [])
+    backend.on('GET', /\/players\/2$/, () => view(turn([step(13, 'play')], {
+      playthrough: {
+        id: 70, gameId: 5, game: 'Выпавшая игра', hltbHours: 9, basePoints: 11,
+        coverUrl: '', catalogRating: 90, outcome: '', hours: 0, rating: null,
+        effects: null, review: '', confirmed: false, points: 0, timerMs: 0,
+      },
+    })))
+    vi.stubGlobal('fetch', backend.fetch)
+    renderApp('/e/lbr/play')
+
+    const game = (await screen.findByRole('heading', { name: 'Выпавшая игра' })).closest('section')!
+    expect(within(game).getByText('★ 9.0')).toBeInTheDocument()
+  })
+
   it('submits the selected item from the wheel choices', async () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
@@ -1017,6 +1035,46 @@ describe('blocked items', () => {
 })
 
 describe('rule text', () => {
+  it.each([
+    ['current item', 'Описание: Зарплата'],
+    ['history item', 'Зарплата'],
+  ])('collapses the %s on a second click even while hovered and focused', async (_, label) => {
+    const backend = setup(alice)
+    await joinAs(backend, alice)
+    backend.on('GET', /\/players\/2$/, () => view(turn([step(11, 'spin_game')], { items: [opaaa] }), {
+      history: [{
+        id: 70, gameId: 5, game: 'Portal', hltbHours: 9, basePoints: 11, coverUrl: '',
+        outcome: 'completed', hours: 9, rating: null, review: '', confirmed: true, points: 11, timerMs: 0,
+        effects: [{ itemId: 51, defId: opaaa.defId, name: opaaa.name, kind: opaaa.kind, concept: opaaa.concept, blocked: false }],
+      }],
+    }))
+    vi.stubGlobal('fetch', backend.fetch)
+    const user = userEvent.setup()
+    renderApp('/e/lbr/play')
+
+    const button = await screen.findByRole('button', { name: label })
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    await user.hover(button)
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    await user.click(button)
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    await user.click(button)
+    expect(button).toHaveFocus()
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    await user.unhover(button)
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+
+    await user.hover(button)
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    await user.keyboard('{Escape}')
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    await user.unhover(button)
+    await user.tab()
+    await user.tab({ shift: true })
+    expect(button).toHaveFocus()
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+  })
+
   it('turns markdown links into links and keeps the rest as text', async () => {
     const { render } = await import('@testing-library/react')
     const { RuleText } = await import('@/components/RuleText')

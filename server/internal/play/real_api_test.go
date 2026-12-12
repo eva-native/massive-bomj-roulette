@@ -285,9 +285,12 @@ func TestPrivatePoolSpinKeepsOtherSectorsOutOfPublicViews(t *testing.T) {
 	if !before.Turn.PrivateGamePool || before.Turn.Wheel != nil || before.Turn.Waiting == "" {
 		t.Fatalf("empty private pool = %+v", before.Turn)
 	}
-	for _, title := range []string{"Выпавшая игра", "Секретный сектор"} {
+	for _, entry := range []struct {
+		title  string
+		rating int
+	}{{"Выпавшая игра", 90}, {"Секретный сектор", 17}} {
 		if _, err := f.events.AddGame(f.ctx, f.admin, "lbr", api.GameInput{
-			Title: title, HLTBHours: 9, Rating: 90, Year: 2024, SpecialKey: "smuta",
+			Title: entry.title, HLTBHours: 9, Rating: entry.rating, Year: 2024, SpecialKey: "smuta",
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -302,15 +305,19 @@ func TestPrivatePoolSpinKeepsOtherSectorsOutOfPublicViews(t *testing.T) {
 		}
 	}
 	spin := f.spin(f.alice, "Выпавшая игра")
-	if spin.Label != "Выпавшая игра" || spin.View.Turn.Playthrough.Game != spin.Label {
+	pt := spin.View.Turn.Playthrough
+	if spin.Label != "Выпавшая игра" || pt == nil || pt.Game != spin.Label {
 		t.Fatalf("private spin result = %+v", spin)
+	}
+	if pt.CatalogRating == nil || *pt.CatalogRating != 90 || pt.Rating != nil {
+		t.Fatalf("expected the catalogue rating and no player rating: %+v", pt)
 	}
 	rows, err := f.play.Activity(f.ctx, "lbr", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw, err := json.Marshal([]any{spin, rows})
-	if err != nil || strings.Contains(string(raw), "Секретный сектор") {
+	if err != nil || strings.Contains(string(raw), "Секретный сектор") || strings.Contains(string(raw), `"catalogRating":17`) {
 		t.Fatalf("private game leaked: %s (%v)", raw, err)
 	}
 }
