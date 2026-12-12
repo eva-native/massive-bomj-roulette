@@ -123,6 +123,13 @@ func (sc *scenario) spin(p game.PlayerID, result string) {
 	}
 }
 
+func (sc *scenario) clearItemSpins(p game.PlayerID) {
+	sc.t.Helper()
+	for sc.step(p).Kind == game.StepSpinItems {
+		sc.spin(p, "ne_shturm")
+	}
+}
+
 // wheel lists the labels of p's current wheel (def ids for item wheels).
 func (sc *scenario) wheel(p game.PlayerID) []string {
 	sc.t.Helper()

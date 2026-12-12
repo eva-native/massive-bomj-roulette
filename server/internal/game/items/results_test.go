@@ -24,7 +24,7 @@ func (sc *scenario) confirmItem(it *game.Item) {
 func startGame(sc *scenario, p game.PlayerID, gameTitle string, effects ...string) {
 	sc.t.Helper()
 	for len(effects) < 3 {
-		effects = append(effects, "reflex")
+		effects = append(effects, "ne_shturm")
 	}
 	spinItems(sc, p, effects...)
 	sc.spin(p, gameTitle)
@@ -165,7 +165,7 @@ func TestShrekCountsParts(t *testing.T) {
 	sc := newScenario(t)
 	a := sc.player("Алиса")
 	sc.addGame("G", 10, 80, 2015, a)
-	spinItems(sc, a, "shrek", "shrek", "reflex")
+	spinItems(sc, a, "shrek", "shrek", "ne_shturm")
 	var notes []string
 	for _, it := range sc.s.Items {
 		if it.DefID == "shrek" {
@@ -183,7 +183,7 @@ func TestZemskySoborIsItsOwnSpecialGame(t *testing.T) {
 	sc.addGame("G", 10, 80, 2015, a)
 	sc.s.AddGame(game.Game{Title: "Смута", HLTB: 12, Rating: 40, Year: 2024, SpecialKey: "smuta"})
 	sc.s.AddGame(game.Game{Title: "Земский собор", HLTB: 5, Rating: 30, Year: 2024, SpecialKey: "zemsky_sobor"})
-	startGame(sc, a, "G", "zemsky_sobor")
+	startGame(sc, a, "Земский собор", "zemsky_sobor")
 	if got := sc.currentGame(a); got != "Земский собор" {
 		t.Fatalf("game = %q", got)
 	}
@@ -262,7 +262,7 @@ func TestTextBonusesWorkOnAGame(t *testing.T) {
 	sc := newScenario(t)
 	a := sc.player("Алиса")
 	sc.addGame("G", 10, 80, 2015, a)
-	spinItems(sc, a, "cheater", "nothing", "reflex")
+	spinItems(sc, a, "cheater", "nothing", "ne_shturm")
 	expectErr(t, sc.use(a, "cheater"), game.ErrNotAllowed) // not before the game
 	sc.spin(a, "G")
 	sc.mustUse(a, "cheater")

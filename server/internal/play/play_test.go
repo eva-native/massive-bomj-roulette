@@ -93,7 +93,7 @@ func newFixture(t *testing.T) *fixture {
 	// Keep the item wheel predictable: only plain items.
 	s := api.EventSettings{StartSpins: 3, Disabled: []string{}}
 	for _, it := range cat.All() {
-		if it.ID != "reflex" && it.ID != "opaaa" {
+		if it.ID != "ne_shturm" && it.ID != "opaaa" {
 			s.Disabled = append(s.Disabled, it.ID)
 		}
 	}
@@ -142,7 +142,7 @@ func TestOpeningGameWheelUsesEachPlayersSubmissions(t *testing.T) {
 	}{{f.alice, aliceGame}, {f.bob, bobGame}} {
 		t.Run(tc.player.Name, func(t *testing.T) {
 			for range 3 {
-				f.spin(tc.player, "reflex")
+				f.spin(tc.player, "ne_shturm")
 			}
 			turn := f.view(tc.player).Turn
 			if turn.Wheel == nil || len(turn.Wheel.Sectors) != 1 || turn.Wheel.Sectors[0].Label != tc.game.Title {
@@ -182,8 +182,8 @@ func TestFullTurn(t *testing.T) {
 	if res.Label != "Зарплата" || res.Wheel.Sectors[res.Result].Label != "Зарплата" {
 		t.Fatalf("spin result = %+v", res)
 	}
-	f.spin(f.alice, "reflex")
-	f.spin(f.alice, "reflex")
+	f.spin(f.alice, "ne_shturm")
+	f.spin(f.alice, "ne_shturm")
 	res = f.spin(f.alice, "GTA San Andreas")
 	if res.View.Turn.Current.Kind != "play" || res.View.Turn.Playthrough.Game != "GTA San Andreas" {
 		t.Fatalf("after game spin: %+v", res.View.Turn)
@@ -257,7 +257,7 @@ func TestSpinShowsTheShuffledWheel(t *testing.T) {
 	}
 	var engine []string // the item wheel in engine (catalog) order
 	for _, d := range cat.All() {
-		if (d.Kind == game.KindEffect || d.Kind == game.KindBonus) && d.Weight > 0 {
+		if !d.Retired && d.Weight > 0 {
 			engine = append(engine, d.ID)
 		}
 	}
@@ -301,7 +301,7 @@ func TestSpinShowsTheShuffledWheel(t *testing.T) {
 func TestEmptyGameWheelIsExplained(t *testing.T) {
 	f := newFixture(t)
 	for range 3 {
-		f.spin(f.alice, "reflex")
+		f.spin(f.alice, "ne_shturm")
 	}
 	v := f.view(f.alice)
 	if v.Turn.Wheel != nil || v.Turn.Waiting == "" {
@@ -373,7 +373,7 @@ func TestLiveNotification(t *testing.T) {
 	f.view(f.alice)
 	msgs, unsub := f.broker.Subscribe(eventID)
 	defer unsub()
-	f.spin(f.alice, "reflex")
+	f.spin(f.alice, "ne_shturm")
 	if m := <-msgs; m.Kind != "spin" || m.Message == "" {
 		t.Fatalf("live message = %+v", m)
 	}
@@ -397,7 +397,7 @@ func TestSpinSnapshotAndDiscord(t *testing.T) {
 	f.addGame(f.alice, "G", 10, 80, 2015)
 
 	// No webhook yet: nothing is sent.
-	f.spin(f.alice, "reflex")
+	f.spin(f.alice, "ne_shturm")
 	if len(sender.sent) != 0 {
 		t.Fatalf("sent without a webhook: %v", sender.sent)
 	}
@@ -418,7 +418,7 @@ func TestSpinSnapshotAndDiscord(t *testing.T) {
 	}
 
 	f.spin(f.alice, "opaaa")
-	if len(sender.sent) != 1 || sender.sent[0] != "https://discord.com/api/webhooks/1/x Алиса крутит колесо эффектов и бонусов: Зарплата" {
+	if len(sender.sent) != 1 || sender.sent[0] != "https://discord.com/api/webhooks/1/x Алиса крутит колесо предметов: Зарплата" {
 		t.Fatalf("sent = %v", sender.sent)
 	}
 
@@ -436,7 +436,7 @@ func TestJudgeTools(t *testing.T) {
 	f := newFixture(t)
 	f.addGame(f.alice, "G1", 10, 80, 2015) // base 17
 	for range 3 {
-		f.spin(f.alice, "reflex")
+		f.spin(f.alice, "ne_shturm")
 	}
 	f.spin(f.alice, "G1")
 
@@ -480,7 +480,7 @@ func TestFinishFreezesTheEvent(t *testing.T) {
 	f := newFixture(t)
 	f.addGame(f.alice, "G", 10, 80, 2015) // base 17
 	for range 3 {
-		f.spin(f.alice, "reflex")
+		f.spin(f.alice, "ne_shturm")
 	}
 	f.spin(f.alice, "G")
 	v := f.view(f.alice)
@@ -603,7 +603,7 @@ func TestPlayTimeAndReview(t *testing.T) {
 		t.Fatalf("time before the game: %v", err)
 	}
 	for range 3 {
-		f.spin(f.alice, "reflex")
+		f.spin(f.alice, "ne_shturm")
 	}
 	f.spin(f.alice, "G1")
 
@@ -673,7 +673,9 @@ func TestPlayTimeAndReview(t *testing.T) {
 	}
 
 	// The next game starts from zero.
-	f.spin(f.alice, "reflex")
+	for f.view(f.alice).Turn.Current.Kind == "spin_items" {
+		f.spin(f.alice, "ne_shturm")
+	}
 	f.spin(f.alice, "G2")
 	if v := get(f.alice); v.TotalMs != 0 || v.Playthrough == pt.ID || v.Playthrough == 0 {
 		t.Fatalf("time on the next game = %+v", v)
@@ -694,8 +696,8 @@ func TestJudgeQueueWaitsForThePlayersPart(t *testing.T) {
 	}
 	f.addGame(f.alice, "G1", 10, 80, 2015)
 	f.spin(f.alice, "Ставка на слово")
-	f.spin(f.alice, "reflex")
-	f.spin(f.alice, "reflex")
+	f.spin(f.alice, "ne_shturm")
+	f.spin(f.alice, "ne_shturm")
 	f.spin(f.alice, "G1")
 
 	items := func() int {
@@ -727,7 +729,7 @@ func TestRejectedGameReasonPersists(t *testing.T) {
 	f := newFixture(t)
 	f.addGame(f.alice, "G", 10, 80, 2015)
 	for i := 0; i < 3; i++ {
-		f.spin(f.alice, "reflex")
+		f.spin(f.alice, "ne_shturm")
 	}
 	v := f.spin(f.alice, "G").View
 	stepID, ptID := v.Turn.Current.ID, v.Turn.Playthrough.ID
@@ -772,7 +774,7 @@ func TestJudgeConfirmsOwnOutcome(t *testing.T) {
 			}
 			f.addGame(f.admin, "G", 10, 80, 2015)
 			for range 3 {
-				f.spin(f.admin, "reflex")
+				f.spin(f.admin, "ne_shturm")
 			}
 			v := f.spin(f.admin, "G").View
 			if _, err := f.play.Finish(f.ctx, "lbr", f.admin, v.Turn.Current.ID, api.FinishRequest{Outcome: outcome, Hours: 8, Review: "Обзор"}); err != nil {

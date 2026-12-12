@@ -52,13 +52,6 @@ func (c *Ctx) Game(id int64) (Game, bool) {
 	return Game{}, false
 }
 
-func (c *Ctx) SpecialGame(key string) (Game, bool) {
-	if g := c.r.s.GameBySpecialKey(key); g != nil {
-		return *g, true
-	}
-	return Game{}, false
-}
-
 // GameSpins returns the games spun in the current turn, in order, without
 // voided spins.
 func (c *Ctx) GameSpins() []Game {
@@ -74,6 +67,11 @@ func (c *Ctx) GameSpins() []Game {
 		}
 	}
 	return out
+}
+
+func (c *Ctx) HasGameChoice() bool {
+	st := c.turn.CurrentStep()
+	return st != nil && st.Kind == StepChooseGame
 }
 
 // CountEarlier counts this player's earlier items with the given def id,
@@ -208,6 +206,13 @@ func (t *TurnOps) AddStep(kind StepKind) {
 	t.pos++
 }
 
+// AddGameSpin adds a second game spin once, even if several items request it.
+func (t *TurnOps) AddGameSpin() {
+	if next := t.turn.CurrentStep(); next == nil || next.Kind != StepSpinGame {
+		t.AddStep(StepSpinGame)
+	}
+}
+
 // AddStepBeforeGameSpin inserts a step before the turn's first pending game spin.
 func (t *TurnOps) AddStepBeforeGameSpin(kind StepKind) {
 	for i, st := range t.turn.Steps {
@@ -258,7 +263,7 @@ func (u *UseOps) RedoLastSpin() error {
 // spins and choices and the playthrough if it was already created.
 func (u *UseOps) RedoGameSpin() error {
 	for _, st := range u.turn.Steps {
-		if st.Kind == StepSpinGame && st.Done {
+		if st.Done && u.r.e.StepKind(u.r.s, u.turn, st) == StepSpinGame {
 			return u.r.rewindTo(u.turn, st)
 		}
 	}
@@ -282,6 +287,9 @@ func (u *UseOps) ReplaceGameSpinWithChoice() error {
 
 // gameSpinToChoice turns a game spin step into a choice from the same wheel.
 func (r *run) gameSpinToChoice(t *Turn, st *Step) error {
+	if r.privatePool(t) != "" {
+		return fmt.Errorf("%w: из закрытого пула игру можно только выкрутить", ErrNotAllowed)
+	}
 	_, sectors, err := r.wheelFor(t, st)
 	if err != nil {
 		return err
@@ -391,7 +399,7 @@ func (c *Ctx) MatchingAlternatives() []int64 {
 		return nil
 	}
 	sp := c.r.s.Spin(last.SpinID)
-	if sp == nil || sp.Voided {
+	if sp == nil || sp.Voided || sp.Picked().Private {
 		return nil
 	}
 	first := gameTitleInitial(sp.Picked().Label)
@@ -425,7 +433,7 @@ func (r *run) itemChoices(t *Turn, wheel WheelKind) []Sector {
 	if wheel == WheelDrops {
 		return r.itemWheel(t.Player, KindDrop)
 	}
-	return r.itemWheel(t.Player, KindEffect, KindBonus)
+	return r.itemWheel(t.Player, KindEffect, KindBonus, KindDrop)
 }
 
 func (c *Ctx) CanChooseItem(kind StepKind) bool {
@@ -453,7 +461,7 @@ func (r *run) prepareItemChoice(t *Turn, st *Step, it *Item) error {
 	st.Kind, st.ChoiceWheel = StepChooseItem, wheel
 	st.ChoiceBy = it.ID
 	for _, d := range r.e.cat.All() {
-		if (wheel == WheelDrops) == (d.Kind == KindDrop) {
+		if !d.Retired && (wheel != WheelDrops || d.Kind == KindDrop) {
 			st.ItemChoices = append(st.ItemChoices, d.ID)
 		}
 	}

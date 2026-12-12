@@ -41,6 +41,14 @@ export function useGames(slug: string) {
   return useQuery({ queryKey: eventKeys.games(slug), queryFn: () => api<Game[]>(`${base(slug)}/games`) })
 }
 
+export function usePrivateGames(slug: string, judgeId: number | undefined) {
+  return useQuery({
+    queryKey: [...eventKeys.games(slug), 'private', judgeId],
+    queryFn: () => api<Game[]>(`${base(slug)}/games?private=1`),
+    enabled: judgeId !== undefined,
+  })
+}
+
 export function useMovies(slug: string) {
   return useQuery({ queryKey: eventKeys.movies(slug), queryFn: () => api<Movie[]>(`${base(slug)}/movies`) })
 }

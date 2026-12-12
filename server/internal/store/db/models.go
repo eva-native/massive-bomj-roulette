@@ -81,6 +81,7 @@ type Movie struct {
 	CreatedAt    time.Time
 	Year         *int32
 	RatingTenths *int32
+	PosterUrl    string
 }
 
 type PlayTime struct {

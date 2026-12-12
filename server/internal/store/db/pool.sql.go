@@ -75,9 +75,9 @@ func (q *Queries) CreateGame(ctx context.Context, arg CreateGameParams) (Game, e
 }
 
 const createMovie = `-- name: CreateMovie :one
-INSERT INTO movies (event_id, added_by, title, year, rating_tenths)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, event_id, added_by, title, created_at, year, rating_tenths
+INSERT INTO movies (event_id, added_by, title, year, rating_tenths, poster_url)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, event_id, added_by, title, created_at, year, rating_tenths, poster_url
 `
 
 type CreateMovieParams struct {
@@ -86,6 +86,7 @@ type CreateMovieParams struct {
 	Title        string
 	Year         *int32
 	RatingTenths *int32
+	PosterUrl    string
 }
 
 func (q *Queries) CreateMovie(ctx context.Context, arg CreateMovieParams) (Movie, error) {
@@ -95,6 +96,7 @@ func (q *Queries) CreateMovie(ctx context.Context, arg CreateMovieParams) (Movie
 		arg.Title,
 		arg.Year,
 		arg.RatingTenths,
+		arg.PosterUrl,
 	)
 	var i Movie
 	err := row.Scan(
@@ -105,6 +107,7 @@ func (q *Queries) CreateMovie(ctx context.Context, arg CreateMovieParams) (Movie
 		&i.CreatedAt,
 		&i.Year,
 		&i.RatingTenths,
+		&i.PosterUrl,
 	)
 	return i, err
 }
@@ -173,7 +176,7 @@ func (q *Queries) GetGame(ctx context.Context, arg GetGameParams) (Game, error) 
 }
 
 const getMovie = `-- name: GetMovie :one
-SELECT id, event_id, added_by, title, created_at, year, rating_tenths FROM movies WHERE id = $1 AND event_id = $2
+SELECT id, event_id, added_by, title, created_at, year, rating_tenths, poster_url FROM movies WHERE id = $1 AND event_id = $2
 `
 
 type GetMovieParams struct {
@@ -192,6 +195,7 @@ func (q *Queries) GetMovie(ctx context.Context, arg GetMovieParams) (Movie, erro
 		&i.CreatedAt,
 		&i.Year,
 		&i.RatingTenths,
+		&i.PosterUrl,
 	)
 	return i, err
 }
@@ -255,7 +259,7 @@ func (q *Queries) ListGames(ctx context.Context, eventID int64) ([]ListGamesRow,
 }
 
 const listMovies = `-- name: ListMovies :many
-SELECT mv.id, mv.event_id, mv.added_by, mv.title, mv.created_at, mv.year, mv.rating_tenths, u.name AS added_by_name
+SELECT mv.id, mv.event_id, mv.added_by, mv.title, mv.created_at, mv.year, mv.rating_tenths, mv.poster_url, u.name AS added_by_name
 FROM movies mv
 JOIN users u ON u.id = mv.added_by
 WHERE mv.event_id = $1
@@ -270,6 +274,7 @@ type ListMoviesRow struct {
 	CreatedAt    time.Time
 	Year         *int32
 	RatingTenths *int32
+	PosterUrl    string
 	AddedByName  string
 }
 
@@ -290,6 +295,7 @@ func (q *Queries) ListMovies(ctx context.Context, eventID int64) ([]ListMoviesRo
 			&i.CreatedAt,
 			&i.Year,
 			&i.RatingTenths,
+			&i.PosterUrl,
 			&i.AddedByName,
 		); err != nil {
 			return nil, err
@@ -352,8 +358,8 @@ func (q *Queries) UpdateGame(ctx context.Context, arg UpdateGameParams) (Game, e
 }
 
 const updateMovie = `-- name: UpdateMovie :one
-UPDATE movies SET title = $3, year = $4, rating_tenths = $5 WHERE id = $1 AND event_id = $2
-RETURNING id, event_id, added_by, title, created_at, year, rating_tenths
+UPDATE movies SET title = $3, year = $4, rating_tenths = $5, poster_url = $6 WHERE id = $1 AND event_id = $2
+RETURNING id, event_id, added_by, title, created_at, year, rating_tenths, poster_url
 `
 
 type UpdateMovieParams struct {
@@ -362,6 +368,7 @@ type UpdateMovieParams struct {
 	Title        string
 	Year         *int32
 	RatingTenths *int32
+	PosterUrl    string
 }
 
 func (q *Queries) UpdateMovie(ctx context.Context, arg UpdateMovieParams) (Movie, error) {
@@ -371,6 +378,7 @@ func (q *Queries) UpdateMovie(ctx context.Context, arg UpdateMovieParams) (Movie
 		arg.Title,
 		arg.Year,
 		arg.RatingTenths,
+		arg.PosterUrl,
 	)
 	var i Movie
 	err := row.Scan(
@@ -381,6 +389,7 @@ func (q *Queries) UpdateMovie(ctx context.Context, arg UpdateMovieParams) (Movie
 		&i.CreatedAt,
 		&i.Year,
 		&i.RatingTenths,
+		&i.PosterUrl,
 	)
 	return i, err
 }

@@ -1,8 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { useActivityStats, useLeaderboard } from '@/api/play'
-import { DefaultJournalTimeZone } from '@/api/types.gen'
-import { ErrorText, Input, Loading } from '@/components/ui'
+import { Avatar, ErrorText, Input, Loading } from '@/components/ui'
 import { playerPath } from '@/lib/paths'
 import { useDisplayPref } from '@/lib/displayPrefs'
 import { useEventContext } from './context'
@@ -12,7 +11,6 @@ export function BoardTab() {
   const { event } = useEventContext()
   const board = useLeaderboard(event.slug)
   const activity = useActivityStats(event.slug)
-  const journalTimeZone = activity.data?.timeZone ?? event.settings.journalTimeZone ?? DefaultJournalTimeZone
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<'points' | 'completed' | 'averageRating'>('points')
   const [player, setPlayer] = useState<number>()
@@ -40,7 +38,6 @@ export function BoardTab() {
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {stats.map(([label, value], i) => <div key={label} className="stat min-w-0">
         <span className="text-[11px] uppercase text-dim sm:text-xs">{label}</span>
-        {i === 3 && <span className="text-xs text-sub">{journalTimeZone}</span>}
         <strong className={i === 2 ? 'truncate text-base accent-primary sm:text-lg' : `font-mono text-xl sm:text-2xl ${i === 3 ? 'text-[var(--accent-info)]' : ''}`}>{value ?? '—'}</strong>
       </div>)}
     </div>
@@ -66,7 +63,7 @@ export function BoardTab() {
               </tr></thead>
               <tbody>{shown.map((row, index) => <tr key={row.player.id} onClick={() => openPlayer(row.player.id)} className="cursor-pointer border-t border-base hover:bg-[var(--bg-hover)]">
                 <td className="font-mono text-xs text-dim">{index + 1}</td>
-                <td className="font-semibold"><button type="button" onClick={(event) => { event.stopPropagation(); openPlayer(row.player.id) }}>{row.player.name}</button></td>
+                <td className="font-semibold"><button type="button" className="inline-flex items-center gap-2" onClick={(event) => { event.stopPropagation(); openPlayer(row.player.id) }}><Avatar name={row.player.name} url={row.player.avatarUrl} size="sm" />{row.player.name}</button></td>
                 <td className="text-xs text-sub">{row.playing || '—'}</td>
                 <td className="text-right font-mono text-xs">{row.completed}</td>
                 <td className="text-right font-mono text-xs whitespace-nowrap accent-warn">{ratingText(row.averageRating)}</td>
@@ -78,6 +75,7 @@ export function BoardTab() {
             {shown.map((row, index) => <button key={row.player.id} type="button" className="flex w-full items-center justify-between gap-3 p-3.5 text-left hover:bg-[var(--bg-hover)]" onClick={() => openPlayer(row.player.id)}>
               <span className="flex min-w-0 items-center gap-3">
                 <span className="w-5 shrink-0 font-mono text-xs text-dim">#{index + 1}</span>
+                <Avatar name={row.player.name} url={row.player.avatarUrl} size="sm" />
                 <span className="min-w-0"><strong className="block truncate text-sm">{row.player.name}</strong><span className="block truncate text-xs text-sub">{row.playing || '—'}</span></span>
               </span>
               <span className="shrink-0 text-right font-mono">
@@ -89,7 +87,7 @@ export function BoardTab() {
         </>}
       </section>
       <div className="contents lg:col-span-4 lg:block lg:self-stretch">
-        <EventFeed slug={event.slug} timeZone={journalTimeZone} members={event.members} onPlayer={openPlayer} hasBoard={(id) => rows.some((row) => row.player.id === id)} />
+        <EventFeed slug={event.slug} members={event.members} onPlayer={openPlayer} hasBoard={(id) => rows.some((row) => row.player.id === id)} />
       </div>
     </div>
     <dialog ref={dialog} className="player-sheet space-y-4" aria-label="Сводка участника" onClick={(e) => {
@@ -99,7 +97,16 @@ export function BoardTab() {
       <div className="mx-auto h-1 w-10 rounded-full bg-[var(--border-strong)] md:hidden" />
       {selected && <>
         <header className="flex items-center justify-between gap-2 border-b border-base pb-3">
-          <h2 className="font-bold">{selected.player.name}{member?.isJudge ? ' — Судья' : ''}{member?.isParticipant ? (member.isJudge ? ', Участник' : ' — Участник') : ''}</h2>
+          <div className="flex min-w-0 items-center gap-2">
+            <Avatar name={selected.player.name} url={selected.player.avatarUrl} />
+            <div>
+              <h2 className="font-bold">{selected.player.name}</h2>
+              <div className="flex flex-wrap gap-1">
+                {member?.isJudge && <span className="role-tag role-judge">Судья</span>}
+                {member?.isParticipant && <span className="role-tag role-player">Участник</span>}
+              </div>
+            </div>
+          </div>
           <form method="dialog"><button className="theme-toggle">Закрыть</button></form>
         </header>
         <div className="grid gap-3 text-xs sm:grid-cols-3">

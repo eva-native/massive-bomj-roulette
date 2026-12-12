@@ -1,14 +1,11 @@
-import { useState, type FormEvent, type ReactNode, type Ref } from 'react'
+import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import { useItemInput, useUseItem } from '@/api/play'
 import type { FieldView, ItemDef, ItemView, Member } from '@/api/types.gen'
 import { Button } from '@/components/Button'
-import { Folded } from '@/components/Folded'
 import { ItemIcon } from '@/components/ItemIcon'
-import { CatalogArt } from '@/components/CatalogArt'
 import { RuleText } from '@/components/RuleText'
 import { Badge, ErrorText, Input, Select } from '@/components/ui'
 import { cn } from '@/lib/cn'
-import { kindLabels } from '@/lib/items'
 import { blankValue, playerPartFilled } from '@/lib/itemState'
 import { useEventContext } from '../context'
 
@@ -39,7 +36,7 @@ export function ItemCard({
   members: Member[]
   editAs: 'player' | 'judge' | null
   canUse: boolean
-  /** Fold the rule to three lines (the board's side column and pocket, where several cards stack). */
+  /** Show a compact card with an expandable rule on the board and in the pocket. */
   compact?: boolean
   /** How many identical items this card stands for (the pocket groups them). */
   count?: number
@@ -52,24 +49,42 @@ export function ItemCard({
   const use = useUseItem(slug)
   const { event } = useEventContext()
   const modifier = definition?.params[0]
+  const ruleId = useId()
+  const [preview, setPreview] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const showRule = preview || expanded
 
   return (
     // A blocked item keeps its text readable (its rule still matters): a dashed border and the badge mark it, not transparency.
     // One waiting for the player gets the accent border, so it is found without reading every card.
-    <article
+    <article onPointerEnter={(e) => { if (compact && e.pointerType === 'mouse') setPreview(true) }}
+      onPointerLeave={(e) => { if (!e.currentTarget.matches(':focus-within')) setPreview(false) }}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(':hover')) setPreview(false) }}
       className={cn(
-        'surface-2 overflow-hidden rounded-md',
+        'surface-2 overflow-hidden rounded-md motion-safe:transition-transform',
+        compact && showRule && 'relative z-10 shadow-md motion-safe:scale-[1.02]',
         item.blocked && 'border-dashed border-stone-300 dark:border-stone-700',
         waits && 'border-amber-500 dark:border-amber-500',
       )}
     >
-      {compact && <div className="border-b border-base"><CatalogArt title={item.name} subtitle={kindLabels[item.kind]} /></div>}
+      {compact && <button type="button" className="surface grid w-full place-items-center border-b border-base p-3"
+        aria-label={`Описание: ${item.name}`} aria-controls={ruleId} aria-expanded={showRule}
+        onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setPreview(true) }}
+        onClick={() => {
+          if (expanded) setPreview(false)
+          setExpanded(!expanded)
+        }}
+        onKeyDown={(e) => { if (e.key === 'Escape') { setExpanded(false); setPreview(false) } }}>
+        <ItemIcon defId={item.defId} kind={item.kind} icons={event.settings.icons} size={showRule ? 'lg' : 'md'} />
+      </button>}
       <div className="p-3">
       {waits && <p className="mb-1 text-xs font-semibold text-link">Нужно действие</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <ItemIcon defId={item.defId} kind={item.kind} icons={event.settings.icons} />
+        {!compact && <ItemIcon defId={item.defId} kind={item.kind} icons={event.settings.icons} />}
         <h4 className="font-medium">{item.name}</h4>
         {count > 1 && <span className="font-mono text-sm font-semibold text-muted">×{count}</span>}
+      </div>
+      <div className="mt-1 flex flex-wrap gap-2">
         <Badge tone={kindTone[item.kind]}>{kindName[item.kind] ?? item.kind}</Badge>
         {modifier && <Badge><span className="font-mono" title={modifier.label}>{modifier.value}{modifier.label.includes('%') && '%'}</span></Badge>}
         {item.status && <Badge>{item.status}</Badge>}
@@ -80,13 +95,9 @@ export function ItemCard({
         {item.rejected && <Badge>отклонено</Badge>}
         {item.placement === 'used' && <Badge>использован</Badge>}
       </div>
-      {compact ? (
-        <Folded lines={3} more="Подробнее" watch={item.concept} className="mt-1">
-          {({ ref, className }) => <RuleText ref={ref as Ref<HTMLParagraphElement>} text={item.concept} className={className} />}
-        </Folded>
-      ) : (
-        <RuleText text={item.concept} className="mt-1" />
-      )}
+      <div id={ruleId} className={cn('mt-1', compact && !showRule && 'line-clamp-3')}>
+        <RuleText text={item.concept} />
+      </div>
 
       {item.rejected && item.rejectReason && <p className="mt-2 text-sm text-danger">{item.rejectReason}</p>}
       {(item.fields.length > 0 || decision) && <ItemFields slug={slug} item={item} members={members} editAs={editAs} decision={decision} />}

@@ -174,7 +174,6 @@ input:is([type=number], [inputmode=numeric]), time { font-family: var(--font-mon
 }
 /* On the narrowest phones the title would show a single letter, so drop it. */
 @media (max-width: 359px) {
-  .app-bar-title { display: none; }
 }
 
 body {

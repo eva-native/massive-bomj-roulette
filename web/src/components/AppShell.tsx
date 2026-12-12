@@ -27,12 +27,8 @@ export function AppShell() {
     <div className={cn(slug && 'event-shell')}>
       <header className="app-bar">
         <div className={cn('mx-auto flex h-14 items-center justify-between gap-2 px-3 sm:px-4 md:h-16 md:gap-4', slug ? 'max-w-7xl' : 'max-w-4xl')}>
-          <Link to={event ? `/e/${event.slug}${event.me?.isParticipant ? '/play' : ''}` : '/'} className="touch-target flex min-w-0 items-center gap-2 md:shrink-0">
+          <Link to="/" aria-label="MBR — список ивентов" className="touch-target flex min-w-0 items-center gap-2 md:shrink-0">
             <span className="brand text-xs md:size-9 md:text-sm">MBR</span>
-            {event && <span className="app-bar-title min-w-0 max-w-29 truncate text-xs leading-tight sm:max-w-44 sm:text-sm">
-              <strong className="block truncate">{event.title}</strong>
-              <span className="hidden font-mono text-[11px] text-dim sm:block">{event.slug}</span>
-            </span>}
           </Link>
           <div ref={setNavSlot} className={cn('flex min-w-0 items-center gap-2 self-stretch max-md:order-last md:flex-1', slug && 'max-md:min-w-11')} />
           <div className="flex min-w-0 items-center gap-2 max-md:ml-auto md:gap-3">
@@ -40,7 +36,7 @@ export function AppShell() {
             {me ? (
               <div className={cn('flex min-w-0 items-center gap-3', event && 'hidden border-l border-base pl-3 md:flex')}>
                 <ProfileLink playPath={event?.me?.isParticipant ? `/e/${event.slug}/play` : undefined}>
-                  {event ? <ProfileInitials name={nickname || me.name} /> : <Avatar name={me.name} url={me.avatarUrl} size="sm" />}
+                  <Avatar name={nickname || me.name} url={me.avatarUrl} size="sm" />
                   <span className="min-w-0 leading-tight">
                     <span className="flex items-center gap-1.5 whitespace-nowrap text-xs">
                       <strong className="max-w-24 truncate">{nickname || me.name}</strong>
@@ -69,12 +65,6 @@ export function AppShell() {
       {event && <ActionToast />}
     </div>
   )
-}
-
-export function ProfileInitials({ name }: { name: string }) {
-  const words = name.trim().split(/\s+/)
-  const initials = words.length > 1 ? words.slice(0, 2).map((word) => word[0]).join('') : name.slice(0, 2)
-  return <span aria-hidden className="surface-2 grid size-8 shrink-0 place-items-center rounded-md font-mono text-xs font-bold">{initials.toLocaleUpperCase('ru')}</span>
 }
 
 export function ProfileRoles({ judge, participant }: { judge?: boolean; participant?: boolean }) {

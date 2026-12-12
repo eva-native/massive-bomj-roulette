@@ -70,7 +70,8 @@ type Def struct {
 	Name    string
 	Concept string // rule text, must match docs/rules
 	Kind    Kind
-	Weight  int // default wheel weight; events may override
+	Weight  int  // default wheel weight; events may override
+	Retired bool // existing instances remain usable; never offered again
 
 	// Lifetime is the number of games the item works on (0 or 1 = one game),
 	// or UntilDone.
@@ -82,8 +83,7 @@ type Def struct {
 	Proof         bool // needs a proof link
 	NeedsConfirm  bool // its points count only after the judge confirms
 	Input         []Field
-	// SpecialGames are games outside the regular wheel the item needs
-	// («Смута» for «Внезапный ДЭБ»). The judge adds them to the pool.
+	// SpecialGames identifies a judge-managed pool outside the regular wheel.
 	SpecialGames []SpecialGame
 	// Params are numbers of the rule an event may change (points, percents).
 	Params []Param
@@ -108,7 +108,7 @@ func (d *Def) param(name string) *Param {
 	return nil
 }
 
-// SpecialGame names a game an item swaps in by its key.
+// SpecialGame identifies a private game pool.
 type SpecialGame struct {
 	Key   string
 	Title string
@@ -269,7 +269,7 @@ func (c *Catalog) All() []*Def { return c.order }
 // 4: selected item wheels, matching-title rerolls, shared scores and inventory awards.
 // 5: rewinds release alphabet filters and replacement spins honor forced choices.
 // 8: recover empty game choices narrowed by Alphabet.
-const engineRules = 8
+const engineRules = 10 // the Deal can rewind a private spin that replaced a game choice
 
 // Fingerprint identifies this version of the rules: the engine's rules, item
 // texts, flags, fields, parameters and the mechanics' type and settings. It
@@ -280,6 +280,7 @@ func (c *Catalog) Fingerprint() string {
 		Weight, Lifetime        int
 		EndsOnDrop, Once        bool
 		NeedsConfirm, Proof     bool
+		Retired                 bool
 		Blocks                  []Kind
 		Use                     UseMode
 		Input                   []Field
@@ -292,7 +293,8 @@ func (c *Catalog) Fingerprint() string {
 		all = append(all, entry{
 			ID: d.ID, Name: d.Name, Concept: d.Concept, Kind: string(d.Kind), Weight: d.Weight, Lifetime: d.Lifetime,
 			EndsOnDrop: d.EndsOnDrop, Once: d.OncePerPlayer, NeedsConfirm: d.NeedsConfirm, Proof: d.Proof,
-			Blocks: d.Blocks, Use: d.Use, Input: d.Input, Params: d.Params, Special: d.SpecialGames,
+			Retired: d.Retired,
+			Blocks:  d.Blocks, Use: d.Use, Input: d.Input, Params: d.Params, Special: d.SpecialGames,
 			Impl: fmt.Sprintf("%T %+v", d.Impl, d.Impl),
 		})
 	}

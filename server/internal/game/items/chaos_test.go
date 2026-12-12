@@ -39,7 +39,7 @@ func chaos(t *testing.T, seed uint64, steps int) {
 		t.Fatal(err)
 	}
 	e := game.NewEngine(cat, seededPicker{rnd})
-	s := &game.State{Settings: game.Settings{SpinsByHours: []game.SpinsRow{{MinHours: 0, Spins: 1}, {MinHours: 20, Spins: 2}}}}
+	s := &game.State{}
 
 	judge := game.PlayerID(1)
 	s.Judges = []game.PlayerID{judge}

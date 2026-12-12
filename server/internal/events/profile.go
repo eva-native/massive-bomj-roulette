@@ -4,24 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/eva-native/massive-bomj-roulette/server/internal/api"
 	"github.com/eva-native/massive-bomj-roulette/server/internal/auth"
 	"github.com/eva-native/massive-bomj-roulette/server/internal/store/db"
 )
-
-func JournalLocation(zone string) (*time.Location, error) {
-	if zone == "" {
-		zone = api.DefaultJournalTimeZone
-	}
-	loc, err := time.LoadLocation(zone)
-	if err != nil || zone == "Local" {
-		return nil, invalid("укажите часовой пояс IANA, например Europe/Moscow")
-	}
-	return loc, nil
-}
 
 func (s *Service) UpdateMemberProfile(ctx context.Context, u *auth.User, slug string, req api.UpdateMemberProfileRequest) (api.Member, error) {
 	var out api.Member

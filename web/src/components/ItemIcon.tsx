@@ -15,10 +15,10 @@ export function ItemIcon({
   defId: string
   kind: string
   icons?: Record<string, string>
-  size?: 'sm' | 'md'
+  size?: 'sm' | 'md' | 'lg'
 }) {
   const isBroken = useBrokenImages()
-  const box = size === 'sm' ? 'size-5 text-base' : 'size-8 text-2xl'
+  const box = { sm: 'size-5 text-base', md: 'size-8 text-2xl', lg: 'size-16 text-4xl' }[size]
   const url = itemPicture(defId, icons?.[defId], isBroken)
   if (url) {
     return (

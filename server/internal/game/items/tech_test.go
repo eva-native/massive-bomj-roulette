@@ -47,7 +47,7 @@ func TestTechDropCarriesItemsToTheNextGame(t *testing.T) {
 	sc.play(a, game.OutcomeCompleted, 10)
 	sc.expectTotal(a, 17+rec+4) // «Зарплата» counts on the new game
 	// The next turn is a normal one again.
-	sc.expectSteps(a, game.StepSpinItems, game.StepSpinGame, game.StepPlay)
+	sc.expectSteps(a, game.StepSpinItems, game.StepSpinItems, game.StepSpinItems, game.StepSpinItems, game.StepSpinGame, game.StepPlay)
 }
 
 func TestTechDropDoesNotUseUpMultiGameItems(t *testing.T) {
@@ -56,10 +56,10 @@ func TestTechDropDoesNotUseUpMultiGameItems(t *testing.T) {
 	for _, g := range []string{"G1", "G2", "G3", "G4"} {
 		sc.addGame(g, 10, 80, 2015, a)
 	}
-	spinItems(sc, a, "no_step_back", "reflex", "reflex")
+	spinItems(sc, a, "no_step_back", "ne_shturm", "ne_shturm")
 	sc.spin(a, "G1")
 	sc.play(a, game.OutcomeCompleted, 10)
-	sc.spin(a, "reflex")
+	sc.clearItemSpins(a)
 	sc.spin(a, "G2")
 	sc.play(a, game.OutcomeTech, 0)
 	sc.spin(a, "G3")
@@ -78,7 +78,7 @@ func TestRecordPointsAreAnEventSetting(t *testing.T) {
 	two := 2
 	sc.s.Settings.RecordPoints = &two
 
-	spinItems(sc, a, "reflex", "reflex", "reflex")
+	spinItems(sc, a, "ne_shturm", "ne_shturm", "ne_shturm")
 	sc.spin(a, "G")
 	sc.play(a, game.OutcomeCompleted, 10)
 	sc.expectTotal(a, 17+2)

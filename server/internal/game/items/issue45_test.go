@@ -32,7 +32,7 @@ func TestFateCopiesFinalGameScore(t *testing.T) {
 			sc := newScenario(t)
 			a, b := sc.player("Алиса"), sc.player("Боб")
 			sc.addGame("G", 10, 80, 2015, a)
-			spinItems(sc, a, "shared_fate", "opaaa", "reflex")
+			spinItems(sc, a, "shared_fate", "opaaa", "ne_shturm")
 			sc.choose(a, int64(b))
 			sc.spin(a, "G")
 			sc.finish(a, outcome, 6)
@@ -123,20 +123,23 @@ func TestChoosingItemsHonorsWheelAndRunsMechanics(t *testing.T) {
 	sc.mustUse(a, "pick_item")
 	st := sc.step(a)
 	options := sc.e.ItemOptions(sc.s, sc.s.CurrentTurn(a), st)
-	if _, enabled := options[int64(1+slices.Index(st.ItemChoices, "minus3"))]; enabled || slices.Contains(st.ItemChoices, "outcast") {
+	if _, enabled := options[int64(1+slices.Index(st.ItemChoices, "minus3"))]; enabled {
 		t.Fatal("ineligible choice")
+	}
+	if options[int64(1+slices.Index(st.ItemChoices, "outcast"))] != "outcast" {
+		t.Fatal("drop debuff missing from the mixed wheel")
 	}
 	if err := sc.e.Choose(sc.s, a, st.ID, 0); err == nil {
 		t.Fatal("invalid choice accepted")
 	}
 	sc.choose(a, int64(1+slices.Index(st.ItemChoices, "pick_debuff")))
-	sc.spin(a, "reflex")
+	sc.clearItemSpins(a)
 	sc.spin(a, "G")
 	sc.play(a, game.OutcomeDropped, 1)
 	sc.mustUse(a, "pick_debuff")
 	sc.roundTrip()
 	st = sc.step(a)
-	if slices.Contains(st.ItemChoices, "reflex") {
+	if slices.Contains(st.ItemChoices, "ne_shturm") {
 		t.Fatal("effect on debuff wheel")
 	}
 	sc.choose(a, int64(1+slices.Index(st.ItemChoices, "retro_vibe")))
@@ -184,14 +187,14 @@ func TestUndoAlphabetRollRestoresGameWheel(t *testing.T) {
 	for _, title := range []string{"Apple", "Ant", "Boat"} {
 		sc.addGame(title, 4, 80, 2015, a)
 	}
-	startGame(sc, a, "Apple", "reflex", "reflex", "alphabet")
+	startGame(sc, a, "Apple", "ne_shturm", "ne_shturm", "alphabet")
 	sc.mustUse(a, "alphabet")
 	sc.roundTrip()
 	sc.expectWheel(a, "Ant")
 	if _, err := sc.e.UndoLastStep(sc.s, sc.judge, a); err != nil {
 		t.Fatal(err)
 	}
-	sc.spin(a, "reflex")
+	sc.clearItemSpins(a)
 	sc.expectWheel(a, "Apple", "Ant", "Boat")
 }
 
@@ -219,7 +222,7 @@ func TestUndoSecondAlphabetKeepsFirstFilter(t *testing.T) {
 	}
 	sc.spin(a, "alphabet")
 	first := sc.item(a, "alphabet").ID
-	spinItems(sc, a, "reflex", "alphabet")
+	spinItems(sc, a, "ne_shturm", "alphabet")
 	sc.spin(a, "Apple")
 	if err := sc.e.Use(sc.s, a, first); err != nil {
 		t.Fatal(err)
@@ -230,7 +233,7 @@ func TestUndoSecondAlphabetKeepsFirstFilter(t *testing.T) {
 	if _, err := sc.e.UndoLastStep(sc.s, sc.judge, a); err != nil {
 		t.Fatal(err)
 	}
-	sc.spin(a, "reflex")
+	sc.clearItemSpins(a)
 	sc.expectWheel(a, "Ant", "Apricot")
 }
 
