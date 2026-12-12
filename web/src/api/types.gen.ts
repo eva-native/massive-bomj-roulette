@@ -64,17 +64,10 @@ export interface CreateEventRequest {
  */
 export interface EventSettings {
   /**
-   * JournalTimeZone is the IANA zone for calendar days in the event feed.
+   * Legacy settings fields kept for older API clients. These rules are fixed.
    */
   journalTimeZone?: string;
-  /**
-   * Spins of the effects-and-bonuses wheel at the start of the event.
-   */
   startSpins: number /* int */;
-  /**
-   * Spins after a completed game by its HLTB hours; the last row with
-   * minHours <= hours wins. Empty means 1 spin.
-   */
   spinsByHours: SpinsRow[];
   /**
    * Item weight overrides by item id.
@@ -112,7 +105,7 @@ export interface EventSettings {
    */
   judgeGameSubmissions?: boolean;
   /**
-   * GameSubmissionDeadline is the final calendar day (UTC+2) for participant submissions.
+   * GameSubmissionDeadline is the final calendar day (MSK) for participant submissions.
    */
   gameSubmissionDeadline?: string;
   /**
@@ -217,8 +210,7 @@ export interface GameInput {
    */
   coverUrl: string;
   /**
-   * SpecialKey marks a game provided by an item; judges only. Empty for
-   * regular games.
+   * SpecialKey identifies a private pool. Empty for regular games.
    */
   specialKey: string;
   description?: string | null;
@@ -240,6 +232,7 @@ export interface MovieInput {
   title: string;
   year?: number | null;
   rating?: number | null;
+  posterUrl?: string;
 }
 export interface Movie {
   id: number /* int64 */;
@@ -248,6 +241,7 @@ export interface Movie {
   addedByName: string;
   year: number | null;
   rating: number | null;
+  posterUrl?: string;
 }
 /**
  * PlayerView is everything about one player's game in an event: the current
@@ -298,6 +292,7 @@ export interface TurnView {
    * Waiting explains why nothing can be done right now, if so.
    */
   waiting: string;
+  privateGamePool?: boolean;
 }
 export interface StepView {
   id: number /* int64 */;
@@ -353,6 +348,10 @@ export interface PlaythroughView {
   rejectReason?: string;
   points: number /* int */;
   /**
+   * CatalogRating is the selected game's catalogue rating on a 0–100 scale.
+   */
+  catalogRating?: number;
+  /**
    * TimerMs is the time the player saved with the timer; set in the
    * judge's queue to compare with the hours.
    */
@@ -369,6 +368,7 @@ export interface ReportEffect {
   name: string;
   kind: string;
   blocked: boolean;
+  concept?: string;
 }
 /**
  * OutcomePreview is how the player's total would change with each outcome
@@ -500,6 +500,13 @@ export interface GrantItemRequest {
   requestId: string;
   targetUserId: number /* int64 */;
   defId: string;
+  reason: string;
+}
+export const MaxPointGrant = 1000;
+export interface GrantPointsRequest {
+  requestId: string;
+  targetUserId: number /* int64 */;
+  points: number /* int */;
   reason: string;
 }
 export interface GrantItemResponse {

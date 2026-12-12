@@ -18,17 +18,19 @@ export function MoviesTab() {
   const [title, setTitle] = useState('')
   const [year, setYear] = useState('')
   const [rating, setRating] = useState('')
-  const [editing, setEditing] = useState<{ original: Movie; title: string; year: string; rating: string } | null>(null)
+  const [poster, setPoster] = useState('')
+  const [editing, setEditing] = useState<{ original: Movie; title: string; year: string; rating: string; poster: string } | null>(null)
   const { isJudge, judgeOnly, canWrite, canManage } = poolAccess(event, me?.id)
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!canWrite || !title.trim() || !year || !rating || add.isPending) return
     try {
-      const movie = await add.mutateAsync({ title: title.trim(), year: Number(year), rating: Number(rating) })
+      const movie = await add.mutateAsync({ title: title.trim(), year: Number(year), rating: Number(rating), posterUrl: poster.trim() || undefined })
       setTitle((previous) => previous === title ? '' : previous)
       setYear((previous) => previous === year ? '' : previous)
       setRating((previous) => previous === rating ? '' : previous)
+      setPoster((previous) => previous === poster ? '' : previous)
       showNotice(`Фильм «${movie.title}» добавлен`, 'success')
     } catch { /* The mutation error is rendered below the form. */ }
   }
@@ -42,6 +44,7 @@ export function MoviesTab() {
           <form onSubmit={submit} className="grid gap-3 sm:grid-cols-4">
             <Input required className="text-xs" value={title} maxLength={200} placeholder="Название фильма" aria-label="Название фильма" onChange={(e) => setTitle(e.target.value)} />
             <MovieFields required year={year} rating={rating} onYear={setYear} onRating={setRating} />
+            <Input type="url" maxLength={500} placeholder="Постер (ссылка HTTPS)" aria-label="Ссылка на постер" value={poster} onChange={(e) => setPoster(e.target.value)} />
             <Button type="submit" disabled={!title.trim() || !year || !rating || add.isPending}>
               Добавить фильм
             </Button>
@@ -72,12 +75,14 @@ export function MoviesTab() {
                     update.mutate({ id: m.id, input: {
                       title: editing.title.trim(),
                       year: year === (editing.original.year ?? null) ? undefined : year,
-                      rating: rating === (editing.original.rating ?? null) ? undefined : rating,
+                       rating: rating === (editing.original.rating ?? null) ? undefined : rating,
+                       posterUrl: editing.poster.trim() === (editing.original.posterUrl ?? '') ? undefined : editing.poster.trim(),
                     } }, { onSuccess: () => setEditing(null) })
                   }}
                 >
                   <Input disabled={update.isPending} value={editing.title} maxLength={200} aria-label="Название фильма" onChange={(e) => setEditing({ ...editing, title: e.target.value })} />
                   <MovieFields year={editing.year} rating={editing.rating} onYear={(year) => setEditing({ ...editing, year })} onRating={(rating) => setEditing({ ...editing, rating })} />
+                  <Input type="url" maxLength={500} placeholder="Постер (ссылка HTTPS)" aria-label="Ссылка на постер" value={editing.poster} disabled={update.isPending} onChange={(e) => setEditing({ ...editing, poster: e.target.value })} />
                   <Button type="submit" disabled={!editing.title.trim() || update.isPending}>
                     Сохранить
                   </Button>
@@ -87,7 +92,7 @@ export function MoviesTab() {
                 </form>
               ) : (
                 <>
-                  <div className="border-b border-base"><CatalogArt title={m.title} subtitle={m.year?.toString() ?? 'Фильм'} movie /></div>
+                  <div className="border-b border-base"><CatalogArt cover={m.posterUrl} title={m.title} subtitle={m.year?.toString() ?? 'Фильм'} movie /></div>
                   <div className="flex items-center justify-between gap-2 p-3.5">
                     <div className="min-w-0">
                       <p className="text-sm font-bold">{safeMovieURL(m.title) ? <a href={m.title.trim()} target="_blank" rel="noreferrer" className="text-link underline">{m.title}</a> : m.title}</p>
@@ -97,7 +102,7 @@ export function MoviesTab() {
                   </div>
               {canManage(m) && (
                     <div className="flex gap-3 border-t border-base px-3.5">
-                      <button data-edit-trigger type="button" className="min-h-6 py-1 text-sm text-link hover:underline" onClick={() => setEditing({ original: m, title: m.title, year: m.year?.toString() ?? '', rating: m.rating?.toString() ?? '' })}>
+                      <button data-edit-trigger type="button" className="min-h-6 py-1 text-sm text-link hover:underline" onClick={() => setEditing({ original: m, title: m.title, year: m.year?.toString() ?? '', rating: m.rating?.toString() ?? '', poster: m.posterUrl ?? '' })}>
                         Изменить
                       </button>
                       <button

@@ -285,6 +285,24 @@ it.each<{ settings: Partial<EventSettings>; hint: string }>([
 })
 
 describe('my turn', () => {
+  it('shows the catalogue rating of the game drawn from a private pool', async () => {
+    const backend = setup(alice)
+    await joinAs(backend, alice)
+    backend.on('GET', /\/games$/, () => [])
+    backend.on('GET', /\/players\/2$/, () => view(turn([step(13, 'play')], {
+      playthrough: {
+        id: 70, gameId: 5, game: 'Выпавшая игра', hltbHours: 9, basePoints: 11,
+        coverUrl: '', catalogRating: 90, outcome: '', hours: 0, rating: null,
+        effects: null, review: '', confirmed: false, points: 0, timerMs: 0,
+      },
+    })))
+    vi.stubGlobal('fetch', backend.fetch)
+    renderApp('/e/lbr/play')
+
+    const game = (await screen.findByRole('heading', { name: 'Выпавшая игра' })).closest('section')!
+    expect(within(game).getByText('★ 9.0')).toBeInTheDocument()
+  })
+
   it('submits the selected item from the wheel choices', async () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
@@ -351,7 +369,7 @@ describe('my turn', () => {
     const button = await screen.findByRole('button', { name: 'Крутить колесо' })
     expect(screen.getByTestId('wheel-rotor').compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // The board's wheel is the big one (the overlay keeps 320 px, see overlay.test.tsx).
-    expect(screen.getByRole('img', { name: /^Колесо эффектов и бонусов/ }).parentElement).toHaveClass('max-w-[420px]')
+    expect(screen.getByRole('img', { name: /^Колесо предметов/ }).parentElement).toHaveClass('max-w-[420px]')
     await user.click(button)
     expect(screen.getByRole('button', { name: 'Крутим…' })).toBeDisabled()
 
@@ -480,7 +498,7 @@ describe('my turn', () => {
     const outcome = screen.getByRole('radiogroup', { name: 'Итог' })
     // Each outcome says what it leads to before it is chosen.
     // With the points the server scored for each (the engine on a copy of the event, items included).
-    expect(within(outcome).getByRole('radio', { name: 'Дропнул' })).toHaveAccessibleDescription(/^−19 очков .+ одна крутка дроп-дебаффов/)
+    expect(within(outcome).getByRole('radio', { name: 'Дропнул' })).toHaveAccessibleDescription(/^−19 очков .+ от 1 до 3 круток дроп-дебаффов/)
     expect(within(outcome).getByRole('radio', { name: 'Прошёл' })).toHaveAccessibleDescription(/^\+44 очка при прохождении за HLTB База, скорость, возможный рекорд/)
     expect(within(outcome).getByRole('radio', { name: 'Тех. дроп' })).toHaveAccessibleDescription(/^0 очков /)
     await user.click(within(outcome).getByRole('radio', { name: 'Тех. дроп' }))
@@ -589,9 +607,10 @@ describe('my turn', () => {
     renderApp('/e/lbr/play')
 
     await user.click(await screen.findByRole('radio', { name: 'Дропнул' }))
+    await user.type(screen.getByLabelText('Время прохождения: часы'), '10')
     await user.type(screen.getByRole('textbox', { name: 'Обзор' }), 'Не моё')
     await user.click(screen.getByRole('button', { name: 'Отправить судье' }))
-    expect(ask).toHaveBeenCalledWith('Дроп: −19 очков. После подтверждения судьёй — одна крутка дроп-дебаффов. Отправить итог?')
+    expect(ask).toHaveBeenCalledWith('Дроп: −19 очков. После подтверждения судьёй — 2 крутки дроп-дебаффов. Отправить итог?')
     expect(backend.requests.some((r) => r.url.endsWith('/finish'))).toBe(false) // declined: nothing sent
 
     ask.mockReturnValue(true)
@@ -719,7 +738,26 @@ describe('my turn', () => {
 })
 
 describe('judge queue', () => {
-  it('confirms a finished game with a server preview and a zero-point override', async () => {
+  it('grants points from a separate form', async () => {
+    const backend = setup(judge)
+    await joinAs(backend, judge)
+    backend.on('GET', /\/queue$/, () => [])
+    backend.on('POST', /\/point-grants$/, () => undefined)
+    vi.stubGlobal('fetch', backend.fetch)
+    const user = userEvent.setup()
+    renderApp('/e/lbr/judge')
+
+    await user.selectOptions(await screen.findByLabelText('Получатель очков'), '2')
+    await user.type(screen.getByLabelText('Количество очков'), '10')
+    await user.type(screen.getByLabelText('Причина начисления'), 'Победа в покере')
+    await user.click(screen.getByRole('button', { name: 'Начислить' }))
+    await screen.findByText('Начислено: +10 очк.')
+    expect(backend.requests.find((r) => r.url.endsWith('/point-grants'))?.body).toEqual({
+      requestId: expect.any(String), targetUserId: 2, points: 10, reason: 'Победа в покере',
+    })
+  })
+
+  it('confirms a finished game with a server preview and no manual override field', async () => {
     const backend = setup(judge)
     backend.setMe(judge)
     const entry: QueueEntry = {
@@ -746,13 +784,11 @@ describe('judge queue', () => {
     const card = (await screen.findByText(/прошёл · 25 ч/)).closest('article')!
     expect(within(card).getByText(/★ 9\/10/)).toBeInTheDocument()
     expect(within(card).getByText(/за игру 49 очк. · изменение общего счёта \+45/)).toBeInTheDocument()
-    await user.type(within(card).getByLabelText('Очки за игру по решению судьи'), '0')
-    expect(within(card).getByRole('button', { name: 'Подтвердить' })).toBeDisabled()
-    await user.type(within(card).getByLabelText('Причина поправки'), 'Решение судьи')
+    expect(within(card).queryByLabelText('Очки за игру по решению судьи')).not.toBeInTheDocument()
     await user.click(within(card).getByRole('button', { name: 'Подтвердить' }))
 
     expect(await screen.findByText('Очередь заявок пуста.')).toBeInTheDocument()
-    expect(backend.requests.find((r) => r.url.endsWith('/confirm'))?.body).toEqual({ accept: true, revision: 12, pointsOverride: 0, reason: 'Решение судьи' })
+    expect(backend.requests.find((r) => r.url.endsWith('/confirm'))?.body).toEqual({ accept: true, revision: 12 })
   })
 })
 
@@ -918,7 +954,7 @@ describe('steps of the turn', () => {
       step(11, 'spin_items', { done: true, result: 'Зарплата' }),
       step(12, 'spin_items'),
       step(13, 'spin_items'),
-      step(14, 'spin_game', { addedBy: 'Внезапный ДЭБ' }),
+      step(14, 'spin_game', { addedBy: 'Преисподняя' }),
       step(15, 'play'),
     ]
     backend.on('GET', /\/players\/2$/, () => view(turn(steps, { wheel })))
@@ -926,9 +962,9 @@ describe('steps of the turn', () => {
     renderApp('/e/lbr/play')
 
     const chips = within(await screen.findByRole('list', { name: 'Шаги хода' })).getAllByRole('listitem').map((li) => li.textContent)
-    expect(chips).toEqual(['Эффекты и бонусы · 2 из 3', 'Колесо игр · от «Внезапный ДЭБ»', 'Прохождение'])
+    expect(chips).toEqual(['Предметы · 2 из 3', 'Колесо игр · от «Преисподняя»', 'Прохождение'])
     expect(screen.getByText('Уже выпало: Зарплата')).toBeInTheDocument()
-    expect(screen.getByText('Крутка 2 из 3 · колесо эффектов и бонусов')).toBeInTheDocument()
+    expect(screen.getByText('Крутка 2 из 3 · колесо предметов')).toBeInTheDocument()
   })
 
   it('show a started group as started while the turn waits for the judge, not as one ahead', async () => {
@@ -941,7 +977,7 @@ describe('steps of the turn', () => {
     renderApp('/e/lbr/play')
 
     const [started, ahead] = within(await screen.findByRole('list', { name: 'Шаги хода' })).getAllByRole('listitem')
-    expect(started).toHaveTextContent('Эффекты и бонусы · 1 из 3')
+    expect(started).toHaveTextContent('Предметы · 1 из 3')
     expect(started).not.toHaveClass('border-dashed')
     expect(ahead).toHaveTextContent('Прохождение')
     expect(ahead).toHaveClass('border-dashed')
@@ -999,6 +1035,46 @@ describe('blocked items', () => {
 })
 
 describe('rule text', () => {
+  it.each([
+    ['current item', 'Описание: Зарплата'],
+    ['history item', 'Зарплата'],
+  ])('collapses the %s on a second click even while hovered and focused', async (_, label) => {
+    const backend = setup(alice)
+    await joinAs(backend, alice)
+    backend.on('GET', /\/players\/2$/, () => view(turn([step(11, 'spin_game')], { items: [opaaa] }), {
+      history: [{
+        id: 70, gameId: 5, game: 'Portal', hltbHours: 9, basePoints: 11, coverUrl: '',
+        outcome: 'completed', hours: 9, rating: null, review: '', confirmed: true, points: 11, timerMs: 0,
+        effects: [{ itemId: 51, defId: opaaa.defId, name: opaaa.name, kind: opaaa.kind, concept: opaaa.concept, blocked: false }],
+      }],
+    }))
+    vi.stubGlobal('fetch', backend.fetch)
+    const user = userEvent.setup()
+    renderApp('/e/lbr/play')
+
+    const button = await screen.findByRole('button', { name: label })
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    await user.hover(button)
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    await user.click(button)
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    await user.click(button)
+    expect(button).toHaveFocus()
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    await user.unhover(button)
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+
+    await user.hover(button)
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    await user.keyboard('{Escape}')
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    await user.unhover(button)
+    await user.tab()
+    await user.tab({ shift: true })
+    expect(button).toHaveFocus()
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+  })
+
   it('turns markdown links into links and keeps the rest as text', async () => {
     const { render } = await import('@testing-library/react')
     const { RuleText } = await import('@/components/RuleText')

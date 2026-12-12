@@ -13,8 +13,8 @@ export function useGameSubmissionAccess(event: EventDetail, userId: number | und
   const access = poolAccess(event, userId)
   const { gameSubmissionDeadline: deadline, maxGamesPerMember: limit } = event.settings
   const [now, setNow] = useState(() => Date.now())
-  // The deadline is inclusive through midnight UTC+2, just as on the server.
-  const closesAt = deadline ? Date.parse(`${deadline}T00:00:00+02:00`) + 86400000 : 0
+  // The deadline is inclusive through midnight Moscow time.
+  const closesAt = deadline ? Date.parse(`${deadline}T00:00:00+03:00`) + 86400000 : 0
   useEffect(() => {
     if (!closesAt) return
     let timer: number

@@ -205,7 +205,7 @@ func (s *Service) Get(ctx context.Context, slug string, u *auth.User) (api.Event
 	if err != nil {
 		return api.EventDetail{}, err
 	}
-	settings, err := decodeSettings(ev.Settings)
+	settings, err := DecodeSettings(ev.Settings)
 	if err != nil {
 		return api.EventDetail{}, err
 	}
@@ -252,12 +252,9 @@ func (s *Service) Update(ctx context.Context, u *auth.User, slug string, req api
 		if err != nil {
 			return err
 		}
-		cur, err := decodeSettings(ev.Settings)
+		cur, err := DecodeSettings(ev.Settings)
 		if err != nil {
 			return err
-		}
-		if clean.JournalTimeZone == "" {
-			clean.JournalTimeZone = cur.JournalTimeZone
 		}
 		clean.InviteCode = cur.InviteCode
 		if clean.InviteOnly && clean.InviteCode == "" {
@@ -297,7 +294,7 @@ func (s *Service) Join(ctx context.Context, u *auth.User, slug, invite string) (
 		if ev.Status != StatusActive {
 			return fmt.Errorf("%w: ивент завершён", ErrConflict)
 		}
-		settings, err := decodeSettings(ev.Settings)
+		settings, err := DecodeSettings(ev.Settings)
 		if err != nil {
 			return err
 		}
@@ -321,7 +318,7 @@ func (s *Service) NewInvite(ctx context.Context, u *auth.User, slug string) (api
 		if err != nil {
 			return err
 		}
-		settings, err := decodeSettings(ev.Settings)
+		settings, err := DecodeSettings(ev.Settings)
 		if err != nil {
 			return err
 		}
@@ -421,12 +418,15 @@ func (s *Service) Items(ctx context.Context, slug string) ([]api.ItemDef, error)
 	if err != nil {
 		return nil, err
 	}
-	settings, err := decodeSettings(ev.Settings)
+	settings, err := DecodeSettings(ev.Settings)
 	if err != nil {
 		return nil, err
 	}
 	out := []api.ItemDef{}
 	for _, d := range s.cat.All() {
+		if d.Retired {
+			continue
+		}
 		w := d.Weight
 		if v, ok := settings.Weights[d.ID]; ok {
 			w = v
@@ -455,16 +455,16 @@ func (s *Service) Items(ctx context.Context, slug string) ([]api.ItemDef, error)
 
 // --- settings -----------------------------------------------------------------
 
-func decodeSettings(raw []byte) (api.EventSettings, error) {
+// DecodeSettings reads stored event settings and applies the current rules and defaults.
+func DecodeSettings(raw []byte) (api.EventSettings, error) {
 	var st api.EventSettings
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &st); err != nil {
 			return st, fmt.Errorf("events: bad settings: %w", err)
 		}
 	}
-	if st.SpinsByHours == nil {
-		st.SpinsByHours = []api.SpinsRow{}
-	}
+	st.StartSpins = defaultStartSpins
+	st.SpinsByHours = []api.SpinsRow{{MinHours: 0, Spins: 2}, {MinHours: 10, Spins: 4}, {MinHours: 21, Spins: 6}}
 	if st.Weights == nil {
 		st.Weights = map[string]int{}
 	}
@@ -477,9 +477,7 @@ func decodeSettings(raw []byte) (api.EventSettings, error) {
 	if st.Icons == nil {
 		st.Icons = map[string]string{}
 	}
-	if st.JournalTimeZone == "" {
-		st.JournalTimeZone = api.DefaultJournalTimeZone
-	}
+	st.JournalTimeZone = api.DefaultJournalTimeZone
 	return st, nil
 }
 
@@ -488,12 +486,11 @@ const maxWheelSeconds = 120
 
 func (s *Service) cleanSettings(in api.EventSettings) (api.EventSettings, error) {
 	out := api.EventSettings{
-		StartSpins:   in.StartSpins,
-		SpinsByHours: []api.SpinsRow{},
-		Weights:      map[string]int{},
-		Disabled:     []string{},
-		Params:       map[string]map[string]int{},
-		WebhookURL:   strings.TrimSpace(in.WebhookURL),
+		StartSpins: defaultStartSpins,
+		Weights:    map[string]int{},
+		Disabled:   []string{},
+		Params:     map[string]map[string]int{},
+		WebhookURL: strings.TrimSpace(in.WebhookURL),
 
 		GameWheelSeconds: in.GameWheelSeconds,
 		ItemWheelSeconds: in.ItemWheelSeconds,
@@ -504,12 +501,6 @@ func (s *Service) cleanSettings(in api.EventSettings) (api.EventSettings, error)
 		GameSubmissionDeadline: in.GameSubmissionDeadline,
 		InviteOnly:             in.InviteOnly,
 		Icons:                  map[string]string{},
-	}
-	out.JournalTimeZone = strings.TrimSpace(in.JournalTimeZone)
-	if out.JournalTimeZone != "" {
-		if _, err := JournalLocation(out.JournalTimeZone); err != nil {
-			return out, err
-		}
 	}
 	for id, link := range in.Icons {
 		d := s.cat.Def(id)
@@ -535,25 +526,10 @@ func (s *Service) cleanSettings(in api.EventSettings) (api.EventSettings, error)
 	if p := out.RecordPoints; p != nil && (*p < 0 || *p > 100) {
 		return out, invalid("очки за рекорд: от 0 до 100")
 	}
-	if out.StartSpins < 1 || out.StartSpins > 20 {
-		return out, invalid("стартовых круток должно быть от 1 до 20")
-	}
 	for _, sec := range []int{out.GameWheelSeconds, out.ItemWheelSeconds} {
 		if sec < 0 || sec > maxWheelSeconds {
 			return out, invalid("колесо крутится от 1 до %d секунд (0 — как обычно)", maxWheelSeconds)
 		}
-	}
-	if len(in.SpinsByHours) > 20 {
-		return out, invalid("в таблице круток не больше 20 строк")
-	}
-	for i, r := range in.SpinsByHours {
-		if r.MinHours < 0 || r.Spins < 0 || r.Spins > 20 {
-			return out, invalid("таблица круток, строка %d: часы от 0, крутки от 0 до 20", i+1)
-		}
-		if i > 0 && r.MinHours <= in.SpinsByHours[i-1].MinHours {
-			return out, invalid("таблица круток: часы должны возрастать")
-		}
-		out.SpinsByHours = append(out.SpinsByHours, r)
 	}
 	for id, w := range in.Weights {
 		d := s.cat.Def(id)

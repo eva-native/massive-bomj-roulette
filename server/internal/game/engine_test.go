@@ -48,7 +48,7 @@ func testEngine(t *testing.T) (*Engine, *State) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &State{Settings: Settings{StartSpins: 1}}
+	s := &State{}
 	e := NewEngine(cat, firstPicker{})
 	for _, p := range []Player{{ID: 1, Name: "Алиса"}, {ID: 2, Name: "Боб"}, {ID: 3, Name: "Судья", Judge: true}} {
 		if err := e.Join(s, p); err != nil {
@@ -75,7 +75,7 @@ func roundTrip(t *testing.T, s *State) *State {
 
 func play(t *testing.T, e *Engine, s *State, p PlayerID) {
 	t.Helper()
-	for i := 0; i < 2; i++ { // the item spin and the game spin
+	for s.CurrentTurn(p).CurrentStep().Kind != StepPlay {
 		if _, err := e.Spin(s, p, s.CurrentTurn(p).CurrentStep().ID); err != nil {
 			t.Fatal(err)
 		}

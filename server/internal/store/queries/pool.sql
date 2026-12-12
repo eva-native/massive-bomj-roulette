@@ -36,12 +36,12 @@ ORDER BY mv.title, mv.id;
 SELECT * FROM movies WHERE id = $1 AND event_id = $2;
 
 -- name: CreateMovie :one
-INSERT INTO movies (event_id, added_by, title, year, rating_tenths)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO movies (event_id, added_by, title, year, rating_tenths, poster_url)
+VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING *;
 
 -- name: UpdateMovie :one
-UPDATE movies SET title = $3, year = $4, rating_tenths = $5 WHERE id = $1 AND event_id = $2
+UPDATE movies SET title = $3, year = $4, rating_tenths = $5, poster_url = $6 WHERE id = $1 AND event_id = $2
 RETURNING *;
 
 -- name: DeleteMovie :execrows

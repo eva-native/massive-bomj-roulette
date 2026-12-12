@@ -50,6 +50,7 @@ type stateDoc struct {
 	Items        []*game.Item        `json:"items"`
 	Playthroughs []*game.Playthrough `json:"playthroughs"`
 	WheelResets  []game.WheelReset   `json:"wheelResets"`
+	PointGrants  []game.PointGrant   `json:"pointGrants,omitempty"`
 	NextID       int64               `json:"nextId"`
 	NextSeq      int64               `json:"nextSeq"`
 	LegacyProofs map[int64]string    `json:"legacyProofs,omitempty"`
@@ -234,7 +235,7 @@ func (s *Service) load(ctx context.Context, q *db.Queries, slug string, viewer *
 	}
 	for _, m := range movies {
 		st.Movies = append(st.Movies, &game.Movie{ID: m.ID, Title: m.Title, AddedBy: game.PlayerID(m.AddedBy)})
-		ss.movieMetadata[m.ID] = events.MovieView(m.ID, m.Title, m.AddedBy, m.AddedByName, m.Year, m.RatingTenths)
+		ss.movieMetadata[m.ID] = events.MovieView(m.ID, m.Title, m.AddedBy, m.AddedByName, m.Year, m.RatingTenths, m.PosterUrl)
 	}
 
 	row, err := q.GetEventState(ctx, ev.ID)
@@ -249,6 +250,7 @@ func (s *Service) load(ctx context.Context, q *db.Queries, slug string, viewer *
 		}
 		st.Turns, st.Spins, st.Items, st.Playthroughs = doc.Turns, doc.Spins, doc.Items, doc.Playthroughs
 		st.WheelResets, st.NextID, st.NextSeq = doc.WheelResets, doc.NextID, doc.NextSeq
+		st.PointGrants = doc.PointGrants
 		ss.legacyProofs = doc.LegacyProofs
 	}
 
@@ -317,10 +319,7 @@ func (s *Service) addFormerPlayers(ctx context.Context, ss *session) error {
 }
 
 func toGameSettings(in api.EventSettings) game.Settings {
-	out := game.Settings{StartSpins: in.StartSpins, Weights: in.Weights, Disabled: map[string]bool{}, Params: in.Params, RecordPoints: in.RecordPoints}
-	for _, r := range in.SpinsByHours {
-		out.SpinsByHours = append(out.SpinsByHours, game.SpinsRow{MinHours: r.MinHours, Spins: r.Spins})
-	}
+	out := game.Settings{Weights: in.Weights, Disabled: map[string]bool{}, Params: in.Params, RecordPoints: in.RecordPoints}
 	for _, id := range in.Disabled {
 		out.Disabled[id] = true
 	}
@@ -404,6 +403,7 @@ func (s *Service) write(ctx context.Context, slug string, viewer *auth.User, fn 
 	doc, err := json.Marshal(stateDoc{
 		Turns: ss.st.Turns, Spins: ss.st.Spins, Items: ss.st.Items, Playthroughs: ss.st.Playthroughs,
 		WheelResets: ss.st.WheelResets, NextID: ss.st.NextID, NextSeq: ss.st.NextSeq,
+		PointGrants:  ss.st.PointGrants,
 		LegacyProofs: ss.legacyProofs,
 	})
 	if err != nil {

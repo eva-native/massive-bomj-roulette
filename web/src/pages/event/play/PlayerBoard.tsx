@@ -4,16 +4,18 @@ import { Link } from 'react-router'
 import { useGames, useItems } from '@/api/events'
 import { useMe } from '@/api/hooks'
 import { playKeys, useQueue, useChoose, useFinish, usePlayTime, useSpin, useUpdatePlayTime } from '@/api/play'
-import { MaxReview, type EventDetail, type Game, type ItemView, type OutcomePreview, type PlayerView, type PlaythroughView, type PlayTime as SavedPlayTime, type StepView, type TurnView } from '@/api/types.gen'
+import { MaxReview, type EventDetail, type Game, type ItemView, type OutcomePreview, type PlayerView, type PlaythroughView, type PlayTime as SavedPlayTime, type ReportEffect, type StepView, type TurnView } from '@/api/types.gen'
 import { Button } from '@/components/Button'
 import { DurationInput } from '@/components/DurationInput'
 import { CatalogArt } from '@/components/CatalogArt'
+import { ItemIcon } from '@/components/ItemIcon'
 import { ReviewCounter, ReviewText } from '@/components/Review'
-import { Badge, Card, ErrorText, Field, Textarea } from '@/components/ui'
+import { RuleText } from '@/components/RuleText'
+import { Avatar, Badge, Card, ErrorText, Field, Textarea } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { useDisplayPref } from '@/lib/displayPrefs'
 import { dropFinishDraft, finishKey, useFinishDraft, type Outcome } from '@/lib/finishDraft'
-import { formatHours, hmsToHours, hoursToHMS, type HMS } from '@/lib/hours'
+import { durationCategory, formatHours, hmsToHours, hoursToHMS, type HMS } from '@/lib/hours'
 import { kindLabels } from '@/lib/items'
 import { plural } from '@/lib/plural'
 import { blankValue, waitingFirst } from '@/lib/itemState'
@@ -30,7 +32,7 @@ import { EditReview } from './EditReview'
 import { TurnWheel, type RealRoll } from './TurnWheel'
 
 const stepNames: Record<string, string> = {
-  spin_items: 'Колесо эффектов и бонусов',
+  spin_items: 'Колесо предметов',
   spin_drop: 'Колесо дроп-дебаффов',
   choose_player: 'Выбор участника',
   spin_game: 'Колесо игр',
@@ -107,7 +109,8 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
   const groups = turn ? stepGroups(turn) : []
   const sharedHint = canUse ? sharedPocketHint(view.pocket) : null
   const currentGame = turn?.playthrough
-  const catalogGame = games?.find((game) => game.id === currentGame?.gameId)
+  // Older frozen boards may only have a rating in the public catalogue.
+  const catalogRating = currentGame?.catalogRating ?? games?.find((game) => game.id === currentGame?.gameId)?.rating
   const playing = Boolean(currentGame && (!turn?.current || turn.current.kind === 'play'))
   const activePlay = active && turn?.current?.kind === 'play' && currentGame && !turn.waiting && view.canAct
   const result = spinning?.done && sameTurnStep(turn, spinning.result.view.turn) ? spinning.result.label : null
@@ -141,7 +144,7 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
       if (e.target instanceof HTMLFormElement && e.target.hasAttribute('data-finish-form')) finishSubmitted.current = true
     }} className="flex flex-col gap-5 sm:gap-6">
       {!own && <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-xl font-semibold">{view.player.name}</h2>
+        <h2 className="flex items-center gap-2 text-xl font-semibold"><Avatar name={view.player.name} url={view.player.avatarUrl} />{view.player.name}</h2>
         <span className="font-mono text-2xl font-bold" title="Очки">
           {view.points} {plural(view.points, 'очко', 'очка', 'очков')}
         </span>
@@ -161,7 +164,7 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
       {!playing ? <>
         {turn && <StepList turn={turn} groups={groups} />}
         {!rolling && turn?.waiting && <TurnWaiting>
-          {active && turn.current?.kind === 'spin_game' && !turn.wheel
+          {active && turn.current?.kind === 'spin_game' && !turn.wheel && !turn.privateGamePool
             ? <EmptyGameWheel event={event} games={games} viewerId={me?.id} ownParticipant={ownParticipant} />
             : turn.waiting}
         </TurnWaiting>}
@@ -171,8 +174,8 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
         {!!onGame.length && effects}
       </> : <>
         {currentGame?.rejected && <p role="status" className="text-sm text-danger">Судья отклонил итог{currentGame.rejectReason ? `: ${currentGame.rejectReason}` : ''}.{activePlay && ' Исправьте и отправьте снова.'}</p>}
-        {activePlay && turn?.current ? <PlayStep event={event} view={view} playthrough={currentGame} rating={catalogGame?.rating} stepId={turn.current.id} effects={effects} /> : <>
-          {currentGame && <PlayingPanel playthrough={currentGame} rating={catalogGame?.rating} timer={<OtherPlayTime slug={event.slug} playerId={view.player.id} active={active} />} effects={effects} />}
+        {activePlay && turn?.current ? <PlayStep event={event} view={view} playthrough={currentGame} rating={catalogRating} stepId={turn.current.id} effects={effects} /> : <>
+          {currentGame && <PlayingPanel playthrough={currentGame} rating={catalogRating} timer={<OtherPlayTime slug={event.slug} playerId={view.player.id} active={active} />} effects={effects} />}
           {turn?.waiting && <TurnWaiting>{turn.waiting}</TurnWaiting>}
           {decision && <Card className="p-0"><JudgeDecision entry={decision} /></Card>}
         </>}
@@ -193,7 +196,7 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
             canUse={canUse} compact count={count} hideHint={sharedHint !== null} />
         ))}</div>
       </section>
-      <History className="order-5" view={view} judgeSlug={isJudge && active ? event.slug : null} reviewSlug={reviewSlug} />
+      <History className="order-5" view={view} icons={event.settings.icons} judgeSlug={isJudge && active ? event.slug : null} reviewSlug={reviewSlug} />
     </div>
   )
 }
@@ -273,7 +276,7 @@ function PlayingPanel({ playthrough, rating, timer, effects }: {
 
 /** Where the chips' names are shorter than stepNames (the full ones, over the wheel); the rest are the same. */
 const chipShort: Record<string, string> = {
-  spin_items: 'Эффекты и бонусы',
+  spin_items: 'Предметы',
   spin_drop: 'Дроп-дебаффы',
   play: 'Прохождение',
 }
@@ -451,8 +454,8 @@ function ChoiceStep({ slug, step, canAct }: { slug: string; step: StepView; canA
 
 /** The outcomes with what each leads to, in the words of docs/rules («Подсчёт очков»). */
 const outcomeChoices: { value: Outcome; label: string; leads: string }[] = [
-  { value: 'completed', label: 'Прошёл', leads: 'База, скорость, возможный рекорд и очки предметов. После подтверждения — колесо эффектов и бонусов.' },
-  { value: 'dropped', label: 'Дропнул', leads: 'Обычно минус половина базы; предметы могут изменить итог. После подтверждения — одна крутка дроп-дебаффов.' },
+  { value: 'completed', label: 'Прошёл', leads: 'База, скорость, возможный рекорд и очки предметов. После подтверждения — общее колесо предметов.' },
+  { value: 'dropped', label: 'Дропнул', leads: 'Обычно минус половина базы; предметы могут изменить итог. После подтверждения — от 1 до 3 круток дроп-дебаффов по времени игры.' },
   { value: 'tech', label: 'Тех. дроп', leads: 'Игра не запускается или сломана. Без очков и штрафа; после подтверждения — колесо игр, предметы переносятся.' },
 ]
 
@@ -548,7 +551,8 @@ function FinishForm({
     // Let the player review the preview before submitting a drop to the judge.
     if (outcome === 'dropped') {
       const points = preview ? `Дроп: ${outcomePoints(outcome, preview)}. ` : ''
-      if (!confirm(`${points}После подтверждения судьёй — одна крутка дроп-дебаффов. Отправить итог?`)) return
+      const spins = durationCategory(hours)
+      if (!confirm(`${points}После подтверждения судьёй — ${spins} ${plural(spins, 'крутка', 'крутки', 'круток')} дроп-дебаффов. Отправить итог?`)) return
     }
     setSending(true)
     try {
@@ -619,8 +623,8 @@ function FinishForm({
 
 const outcomeNames: Record<string, string> = { completed: 'Прошёл', dropped: 'Дропнул', tech: 'Тех. дроп' }
 
-function History({ view, judgeSlug, reviewSlug, className }: {
-  view: PlayerView; judgeSlug: string | null; reviewSlug: string | null; className?: string
+function History({ view, icons, judgeSlug, reviewSlug, className }: {
+  view: PlayerView; icons: Record<string, string>; judgeSlug: string | null; reviewSlug: string | null; className?: string
 }) {
   // The API keeps the current game outside history until the judge closes its turn.
   // Keep its submitted review in this list so it remains editable while waiting.
@@ -639,7 +643,7 @@ function History({ view, judgeSlug, reviewSlug, className }: {
       <ul className="space-y-3">
         {shown.map((pt) => {
           return <HistoryRow key={pt.id} title={pt.game} cover={pt.coverUrl} outcome={pt.outcome} hours={pt.hours} points={pt.confirmed ? pt.points : undefined}
-            rating={pt.rating ?? undefined} effects={pt.effects?.map((item) => item.blocked ? `${item.name} (заблокирован)` : item.name)} review={pt.review}>
+            rating={pt.rating ?? undefined} effects={pt.effects} icons={icons} review={pt.review}>
             {!pt.confirmed && <Badge>ждёт судью</Badge>}
             {judgeSlug && <EditPlaythrough slug={judgeSlug} pt={pt} />}
             {reviewSlug && <EditReview slug={reviewSlug} pt={pt} />}
@@ -653,7 +657,7 @@ function History({ view, judgeSlug, reviewSlug, className }: {
             {view.entries.map((e, i) => (
               <li key={i} className="flex justify-between gap-3">
                 <span>
-                  {e.game}: {e.label}
+                  {e.game && `${e.game}: `}{e.label}
                   {e.from && <span className="text-muted"> (от {e.from})</span>}
                 </span>
                 <span>{e.points > 0 ? `+${e.points}` : e.points}</span>
@@ -666,8 +670,9 @@ function History({ view, judgeSlug, reviewSlug, className }: {
   )
 }
 
-function HistoryRow({ title, cover, outcome, hours, points, rating, effects, review, children }: {
-  title: string; cover: string; outcome: string; hours: number; points?: number; rating?: number; effects?: string[]; review: string; children: ReactNode
+function HistoryRow({ title, cover, outcome, hours, points, rating, effects, icons, review, children }: {
+  title: string; cover: string; outcome: string; hours: number; points?: number; rating?: number; effects: ReportEffect[] | null
+  icons: Record<string, string>; review: string; children: ReactNode
 }) {
   return <li className="surface-2 flex flex-col gap-4 rounded-md p-4 sm:flex-row sm:items-start">
     <div className="w-full shrink-0 overflow-hidden rounded border border-base sm:w-32"><CatalogArt title={title} cover={cover} subtitle={outcomeNames[outcome]} /></div>
@@ -682,10 +687,38 @@ function HistoryRow({ title, cover, outcome, hours, points, rating, effects, rev
       </div>
       <div className="flex flex-wrap gap-1.5">
         <span className="surface rounded px-2 py-0.5 text-[11px]">{outcomeNames[outcome]}</span>
-        {(effects ?? ['Эффекты не записаны']).concat(effects?.length === 0 ? ['Без эффектов'] : []).map((name, i) => <span key={`${i}:${name}`} className="surface rounded px-2 py-0.5 text-[11px] text-sub">{name}</span>)}
       </div>
+      {effects?.length ? <ul className="grid items-start gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+        {effects.map((item) => <HistoryItem key={item.itemId} item={item} icons={icons} />)}
+      </ul> : <p className="text-xs text-sub">{effects ? 'Без эффектов' : 'Эффекты не записаны'}</p>}
       {review && <ReviewText className="text-xs leading-relaxed text-sub" text={review} />}
       <div className="flex flex-wrap items-center gap-2 empty:hidden">{children}</div>
     </div>
+  </li>
+}
+
+function HistoryItem({ item, icons }: { item: ReportEffect; icons: Record<string, string> }) {
+  const [preview, setPreview] = useState(false)
+  const [open, setOpen] = useState(false)
+  const descriptionId = useId()
+  const name = item.blocked ? `${item.name} (заблокирован)` : item.name
+  const show = Boolean(item.concept) && (preview || open)
+  return <li className={cn('surface min-w-0 rounded p-1.5 motion-safe:transition-transform', show && 'relative z-10 shadow-md motion-safe:scale-[1.02]')}
+    onPointerEnter={(e) => { if (e.pointerType === 'mouse') setPreview(true) }}
+    onPointerLeave={(e) => { if (!e.currentTarget.matches(':focus-within')) setPreview(false) }}
+    onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(':hover')) setPreview(false) }}>
+    {item.concept ? <>
+      <button type="button" className="text-left text-xs font-medium" aria-controls={descriptionId} aria-expanded={show}
+        onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setPreview(true) }}
+        onClick={() => {
+          if (open) setPreview(false)
+          setOpen(!open)
+        }}
+        onKeyDown={(e) => { if (e.key === 'Escape') { setPreview(false); setOpen(false) } }}>{name}</button>
+      <div id={descriptionId} hidden={!show} className="mt-2">
+        <ItemIcon defId={item.defId} kind={item.kind} icons={icons} size="lg" />
+        <RuleText text={item.concept} className="mt-2" />
+      </div>
+    </> : <span className="text-xs">{name}</span>}
   </li>
 }

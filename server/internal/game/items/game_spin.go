@@ -1,10 +1,6 @@
 package items
 
-import (
-	"slices"
-
-	"github.com/eva-native/massive-bomj-roulette/server/internal/game"
-)
+import "github.com/eva-native/massive-bomj-roulette/server/internal/game"
 
 // TieRule says what «две крутки» does when both games are equally long.
 type TieRule int
@@ -29,7 +25,7 @@ func (d doubleGameSpin) OnGameSpun(c *game.Ctx, t *game.TurnOps, _ *game.Self) {
 	spins := c.GameSpins()
 	switch len(spins) {
 	case 1:
-		t.AddStep(game.StepSpinGame)
+		t.AddGameSpin()
 	case 2:
 		a, b := spins[0], spins[1]
 		switch {
@@ -37,9 +33,9 @@ func (d doubleGameSpin) OnGameSpun(c *game.Ctx, t *game.TurnOps, _ *game.Self) {
 			t.SetGame(a.ID)
 		case b.HLTB > a.HLTB:
 			t.SetGame(b.ID)
-		case d.tie == TieChoose:
+		case d.tie == TieChoose && !c.HasGameChoice():
 			t.ChooseGame([]int64{a.ID, b.ID})
-		default:
+		case !c.HasGameChoice():
 			t.SetGame(b.ID)
 		}
 	}
@@ -109,15 +105,6 @@ type reroll struct{}
 
 func (reroll) OnUse(_ *game.Ctx, u *game.UseOps, _ *game.Self) error {
 	return u.RedoLastSpin()
-}
-
-// replaceGame swaps the rolled game for a special one («Внезапный ДЭБ»).
-type replaceGame struct{ key string }
-
-func (r replaceGame) OnGameSpun(c *game.Ctx, t *game.TurnOps, _ *game.Self) {
-	if g, ok := c.SpecialGame(r.key); ok && !slices.ContainsFunc(c.GameSpins(), func(x game.Game) bool { return x.ID == g.ID }) {
-		t.SetGame(g.ID)
-	}
 }
 
 func (borrowGame) Note(c *game.Ctx, self *game.Self) string {

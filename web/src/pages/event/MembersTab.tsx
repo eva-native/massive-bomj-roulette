@@ -3,7 +3,7 @@ import { useMe } from '@/api/hooks'
 import { useRemoveMember, useUpdateMember } from '@/api/events'
 import { useLeaderboard } from '@/api/play'
 import type { Member } from '@/api/types.gen'
-import { Badge, ErrorText } from '@/components/ui'
+import { Avatar, Badge, ErrorText } from '@/components/ui'
 import { playerPath } from '@/lib/paths'
 import { plural } from '@/lib/plural'
 import { useEventContext } from './context'
@@ -30,7 +30,8 @@ export function MembersTab() {
         {event.members.map((m) => (
           <li key={m.userId} className="flat-panel flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-bold">
+              <span className="flex items-center gap-2 text-sm font-bold">
+                <Avatar name={m.displayName ?? m.name} url={m.avatarUrl} size="sm" />
                 {/* Whoever is on the leaderboard has a board: participants,
                     former players with turns, the frozen list of a finished event. */}
                 {players.has(m.userId) ? (

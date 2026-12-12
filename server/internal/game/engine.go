@@ -80,7 +80,7 @@ func (e *Engine) Start(s *State, p PlayerID) (bool, error) {
 		return false, nil
 	}
 	r := e.on(s)
-	r.newTurn(p, ReasonStart, r.startSpins())
+	r.newTurn(p, ReasonStart, defaultStartSpins)
 	return true, nil
 }
 
@@ -138,7 +138,9 @@ func (r *run) newTurn(p PlayerID, reason TurnReason, spins int) *Turn {
 			add(StepSpinItems)
 		}
 	case ReasonDropped:
-		add(StepSpinDrop)
+		for range spins {
+			add(StepSpinDrop)
+		}
 	case ReasonTech: // only the game wheel
 	}
 	add(StepSpinGame)
@@ -146,13 +148,6 @@ func (r *run) newTurn(p PlayerID, reason TurnReason, spins int) *Turn {
 	r.s.Turns = append(r.s.Turns, t)
 	r.applyForcedChoices(t)
 	return t
-}
-
-func (r *run) startSpins() int {
-	if r.s.Settings.StartSpins > 0 {
-		return r.s.Settings.StartSpins
-	}
-	return defaultStartSpins
 }
 
 // currentStep checks that stepID is the actor's current step.
@@ -202,14 +197,17 @@ func (r *run) wheelFor(t *Turn, st *Step) (WheelKind, []Sector, error) {
 		sectors []Sector
 		err     error
 	)
-	switch st.Kind {
+	switch r.e.StepKind(r.s, t, st) {
 	case StepSpinItems:
-		wheel, sectors = WheelItems, r.itemWheel(t.Player, KindEffect, KindBonus)
+		wheel, sectors = WheelItems, r.itemChoices(t, WheelItems)
 	case StepSpinDrop:
 		wheel, sectors = WheelDrops, r.itemWheel(t.Player, KindDrop)
 	case StepSpinGame:
 		wheel = WheelGames
 		sectors, err = r.gameWheel(t)
+		if len(sectors) > 0 && sectors[0].Private {
+			break
+		}
 		allowed := st.Options // earlier saved spins kept the filtered game IDs here
 		if n := len(st.GameFilters); n > 0 {
 			allowed = st.GameFilters[n-1].Games
@@ -226,6 +224,15 @@ func (r *run) wheelFor(t *Turn, st *Step) (WheelKind, []Sector, error) {
 		err = ErrEmptyWheel
 	}
 	return wheel, sectors, err
+}
+
+// StepKind treats an earlier forced game choice as a spin when a later item
+// selects a private pool. Keeping the original step means undo restores it.
+func (e *Engine) StepKind(s *State, t *Turn, st *Step) StepKind {
+	if st.Kind == StepChooseGame && ((!st.Done && e.on(s).privatePool(t) != "") || st.SpinID != 0) {
+		return StepSpinGame
+	}
+	return st.Kind
 }
 
 // Spin spins the wheel of the actor's current step (items, drops, games or movies).
@@ -267,7 +274,11 @@ func (r *run) recordSpin(t *Turn, st *Step, wheel WheelKind, sectors []Sector, i
 	case WheelGames:
 		st.Result = sp.Picked().ID
 		t.Game = st.Result
-		r.afterGameSpin(t, st)
+		if sp.Picked().Private {
+			r.maybeFinalizeGame(t, st)
+		} else {
+			r.afterGameSpin(t, st)
+		}
 	case WheelMovie:
 		st.Result = sp.Picked().ID
 		r.stepDone(t, st)
@@ -279,7 +290,7 @@ func (r *run) recordSpin(t *Turn, st *Step, wheel WheelKind, sectors []Sector, i
 func (r *run) itemWheel(p PlayerID, kinds ...Kind) []Sector {
 	var out []Sector
 	for _, d := range r.e.cat.All() {
-		if !slices.Contains(kinds, d.Kind) || r.s.Settings.Disabled[d.ID] {
+		if d.Retired || !slices.Contains(kinds, d.Kind) || r.s.Settings.Disabled[d.ID] {
 			continue
 		}
 		w := d.Weight
@@ -344,6 +355,18 @@ func (s *State) ReviseReport(pt *Playthrough) {
 // (since their last wheel reset), narrowed by the turn's items.
 func (r *run) gameWheel(t *Turn) ([]Sector, error) {
 	finished := r.finishedGames(t.Player)
+	if pool := r.privatePool(t); pool != "" {
+		var sectors []Sector
+		for _, g := range r.s.Games {
+			if g.SpecialKey == pool && !finished[g.ID] {
+				sectors = append(sectors, Sector{ID: g.ID, Label: g.Title, Weight: 1, Private: true})
+			}
+		}
+		if len(sectors) == 0 {
+			return nil, ErrEmptyWheel
+		}
+		return sectors, nil
+	}
 	w := &GameWheel{r: r}
 	for _, g := range r.s.Games {
 		if g.SpecialKey == "" && !finished[g.ID] {
@@ -365,6 +388,21 @@ func (r *run) gameWheel(t *Turn) ([]Sector, error) {
 		return nil, ErrEmptyWheel
 	}
 	return w.sectors, nil
+}
+
+func (r *run) privatePool(t *Turn) string {
+	active := r.activeTurnItems(t)
+	// Catalog order gives «Преисподняя» priority over «Чистилище».
+	for _, def := range r.e.cat.All() {
+		if len(def.SpecialGames) > 0 && slices.ContainsFunc(active, func(it *Item) bool { return it.DefID == def.ID }) {
+			return def.SpecialGames[0].Key
+		}
+	}
+	return ""
+}
+
+func (e *Engine) HasPrivateGamePool(s *State, t *Turn) bool {
+	return e.on(s).privatePool(t) != ""
 }
 
 func (r *run) finishedGames(p PlayerID) map[int64]bool {
@@ -593,6 +631,9 @@ func (r *run) stepDone(t *Turn, st *Step) {
 // wheel replacement lost all its options, the player keeps the right to
 // choose from the eligible wheel, including games added since the deletion.
 func (e *Engine) GameChoiceOptions(s *State, t *Turn, st *Step) []int64 {
+	if e.StepKind(s, t, st) != StepChooseGame {
+		return nil
+	}
 	options := make([]int64, 0, len(st.Options))
 	for _, id := range st.Options {
 		if s.Game(id) != nil {
@@ -611,7 +652,7 @@ func (e *Engine) GameChoiceOptions(s *State, t *Turn, st *Step) []int64 {
 	}
 	r := e.on(s)
 	sectors, err := r.gameWheel(t)
-	if err != nil {
+	if err != nil || len(sectors) > 0 && sectors[0].Private {
 		return options
 	}
 	if n := len(st.GameFilters); n > 0 {
@@ -689,7 +730,7 @@ func (e *Engine) Choose(s *State, actor PlayerID, stepID, choice int64) error {
 	if err != nil {
 		return err
 	}
-	switch st.Kind {
+	switch e.StepKind(s, t, st) {
 	case StepChooseItem:
 		if choice < 1 || choice > int64(len(st.ItemChoices)) {
 			return ErrBadInput
@@ -807,11 +848,11 @@ func (e *Engine) ConfirmGame(s *State, actor PlayerID, playthroughID int64, acce
 	if s.CurrentTurn(pt.Player) == t {
 		switch pt.Outcome {
 		case OutcomeDropped:
-			r.newTurn(pt.Player, ReasonDropped, 0)
+			r.newTurn(pt.Player, ReasonDropped, dropSpins(pt.Hours))
 		case OutcomeTech:
 			r.carryItems(pt, r.newTurn(pt.Player, ReasonTech, 0))
 		default:
-			r.newTurn(pt.Player, ReasonCompleted, s.Settings.spinsAfter(s.Game(pt.Game).HLTB))
+			r.newTurn(pt.Player, ReasonCompleted, 2*dropSpins(float64(s.Game(pt.Game).HLTB)))
 		}
 	}
 	return nil
@@ -829,7 +870,9 @@ func (e *Engine) SnapshotEffects(s *State, pt *Playthrough) []ReportEffect {
 	out := make([]ReportEffect, 0, len(group))
 	for _, it := range group {
 		d := r.def(it)
-		out = append(out, ReportEffect{ItemID: it.ID, DefID: it.DefID, Name: d.Name, Kind: d.Kind, Blocked: r.blocked(it, group)})
+		out = append(out, ReportEffect{
+			ItemID: it.ID, DefID: it.DefID, Name: d.Name, Kind: d.Kind, Concept: d.Concept, Blocked: r.blocked(it, group),
+		})
 	}
 	return out
 }
@@ -1069,6 +1112,9 @@ func (r *run) checkUse(actor PlayerID, itemID int64) (*Item, *Def, *Turn, error)
 	case UseInsteadOfGameSpin:
 		if cur == nil || cur.Kind != StepSpinGame {
 			return nil, nil, nil, fmt.Errorf("%w: применяется вместо крутки колеса игр", ErrNotAllowed)
+		}
+		if r.privatePool(t) != "" {
+			return nil, nil, nil, fmt.Errorf("%w: из закрытого пула игру можно только выкрутить", ErrNotAllowed)
 		}
 	case UseAnytime:
 	case UseOffer:

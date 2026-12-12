@@ -38,7 +38,7 @@ it('opens the participant’s turn from the event list and after joining', async
   await user.click(await screen.findByRole('button', { name: 'Участвовать' }))
   await screen.findByRole('radio', { name: 'Прошёл' })
   expect(router.state.location.pathname).toBe('/e/lbr/play')
-  await act(() => router.navigate('/'))
+  await user.click(screen.getByRole('link', { name: 'MBR — список ивентов' }))
   expect(await screen.findByRole('link', { name: /ЛБР Участников/ })).toHaveAttribute('href', '/e/lbr/play')
 })
 
@@ -146,7 +146,7 @@ it('does not request a personal board for guests or judge-only members', async (
   renderApp('/e/lbr')
   await screen.findByRole('heading', { name: 'ЛБР' })
   expect(backend.requests.some((r) => /\/players\//.test(r.url))).toBe(false)
-  expect(tabs().queryByRole('link', { name: /^Мой ход/ })).not.toBeInTheDocument()
+  expect(tabs().queryByText('Мой ход')).not.toBeInTheDocument()
 })
 
 it.each([false, true])('marks a pending item result while the game outcome waits for the judge (rejected: %s)', async (rejected) => {

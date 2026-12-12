@@ -18,7 +18,7 @@ func TestJudgeUndoesTheLastStep(t *testing.T) {
 	_, err = sc.e.UndoLastStep(sc.s, sc.judge, a)
 	expectErr(t, err, game.ErrNotAllowed) // nothing done yet
 
-	spinItems(sc, a, "opaaa", "reflex", "reflex")
+	spinItems(sc, a, "opaaa", "ne_shturm", "ne_shturm")
 	sc.spin(a, "G1")
 	st, err := sc.e.UndoLastStep(sc.s, sc.judge, a)
 	if err != nil || st.Kind != game.StepSpinGame {
@@ -43,7 +43,7 @@ func TestJudgeEditsHoursAfterConfirmation(t *testing.T) {
 	sc := newScenario(t)
 	a := sc.player("Алиса")
 	sc.addGame("G", 10, 80, 2015, a) // base 17
-	spinItems(sc, a, "reflex", "reflex", "reflex")
+	spinItems(sc, a, "ne_shturm", "ne_shturm", "ne_shturm")
 	sc.spin(a, "G")
 	sc.play(a, game.OutcomeCompleted, 20)
 	sc.expectTotal(a, 17+rec) // 10 h over HLTB: speed 0

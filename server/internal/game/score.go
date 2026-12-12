@@ -13,6 +13,7 @@ const (
 	SourceRecord      = "record"
 	SourceDropPenalty = "drop_penalty"
 	SourceAdjustment  = "judge_adjustment"
+	SourcePointGrant  = "judge_point_grant"
 )
 
 // Entry is one line of the points ledger.
@@ -154,6 +155,9 @@ func (e *Engine) Score(s *State) []Entry {
 			l.Add(award.Award(r.self(it, 0)))
 			out = append(out, l.entries...)
 		}
+	}
+	for _, grant := range s.PointGrants {
+		out = append(out, Entry{Player: grant.Player, Source: SourcePointGrant, Points: grant.Points})
 	}
 	return out
 }

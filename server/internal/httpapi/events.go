@@ -160,6 +160,12 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listGames(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("private") == "1" {
+		w.Header().Set("Cache-Control", "private, no-store")
+		list, err := s.events.PrivateGames(r.Context(), r.PathValue("slug"), user(r))
+		respond(s, w, http.StatusOK, list, err)
+		return
+	}
 	list, err := s.events.Games(r.Context(), r.PathValue("slug"))
 	respond(s, w, http.StatusOK, list, err)
 }

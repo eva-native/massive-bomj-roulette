@@ -17,6 +17,7 @@ function activityType(row: ActivityEntry): FeedType {
     case 'reject':
     case 'confirm_item':
     case 'grant_item':
+    case 'grant_points':
     case 'settings':
     case 'edit':
     case 'undo':

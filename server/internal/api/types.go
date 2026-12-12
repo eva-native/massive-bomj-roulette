@@ -60,13 +60,10 @@ type CreateEventRequest struct {
 
 // EventSettings are the rule parameters of an event.
 type EventSettings struct {
-	// JournalTimeZone is the IANA zone for calendar days in the event feed.
-	JournalTimeZone string `json:"journalTimeZone,omitempty"`
-	// Spins of the effects-and-bonuses wheel at the start of the event.
-	StartSpins int `json:"startSpins"`
-	// Spins after a completed game by its HLTB hours; the last row with
-	// minHours <= hours wins. Empty means 1 spin.
-	SpinsByHours []SpinsRow `json:"spinsByHours"`
+	// Legacy settings fields kept for older API clients. These rules are fixed.
+	JournalTimeZone string     `json:"journalTimeZone,omitempty"`
+	StartSpins      int        `json:"startSpins"`
+	SpinsByHours    []SpinsRow `json:"spinsByHours"`
 	// Item weight overrides by item id.
 	Weights map[string]int `json:"weights"`
 	// Items switched off for this event.
@@ -86,7 +83,7 @@ type EventSettings struct {
 	MaxGamesPerMember int `json:"maxGamesPerMember"`
 	// JudgeGameSubmissions lets judges enter games on behalf of participants.
 	JudgeGameSubmissions bool `json:"judgeGameSubmissions,omitempty"`
-	// GameSubmissionDeadline is the final calendar day (UTC+2) for participant submissions.
+	// GameSubmissionDeadline is the final calendar day (MSK) for participant submissions.
 	GameSubmissionDeadline string `json:"gameSubmissionDeadline,omitempty"`
 	// InviteOnly lets people join only with the invite link. InviteCode is
 	// made by the server and visible to judges only.
@@ -185,8 +182,7 @@ type GameInput struct {
 	Year        int    `json:"year"`
 	// CoverURL is an optional https link to a cover picture.
 	CoverURL string `json:"coverUrl"`
-	// SpecialKey marks a game provided by an item; judges only. Empty for
-	// regular games.
+	// SpecialKey identifies a private pool. Empty for regular games.
 	SpecialKey  string          `json:"specialKey"`
 	Description json.RawMessage `json:"description,omitempty" tstype:"string | null"`
 }
@@ -206,9 +202,10 @@ type Game struct {
 }
 
 type MovieInput struct {
-	Title  string          `json:"title"`
-	Year   json.RawMessage `json:"year,omitempty" tstype:"number | null"`
-	Rating json.RawMessage `json:"rating,omitempty" tstype:"number | null"`
+	Title     string          `json:"title"`
+	Year      json.RawMessage `json:"year,omitempty" tstype:"number | null"`
+	Rating    json.RawMessage `json:"rating,omitempty" tstype:"number | null"`
+	PosterURL *string         `json:"posterUrl,omitempty" tstype:"string"`
 }
 
 type Movie struct {
@@ -218,6 +215,7 @@ type Movie struct {
 	AddedByName string   `json:"addedByName"`
 	Year        *int32   `json:"year" tstype:"number | null,required"`
 	Rating      *float64 `json:"rating" tstype:"number | null,required"`
+	PosterURL   string   `json:"posterUrl,omitempty"`
 }
 
 // --- play ---------------------------------------------------------------------
@@ -258,7 +256,8 @@ type TurnView struct {
 	// bonuses used on it and multi-game items still running.
 	Items []ItemView `json:"items"`
 	// Waiting explains why nothing can be done right now, if so.
-	Waiting string `json:"waiting"`
+	Waiting         string `json:"waiting"`
+	PrivateGamePool bool   `json:"privateGamePool,omitempty"`
 }
 
 type StepView struct {
@@ -308,6 +307,8 @@ type PlaythroughView struct {
 	Rejected     bool           `json:"rejected,omitempty"`
 	RejectReason string         `json:"rejectReason,omitempty"`
 	Points       int            `json:"points"`
+	// CatalogRating is the selected game's catalogue rating on a 0–100 scale.
+	CatalogRating *int `json:"catalogRating,omitempty" tstype:"number"`
 	// TimerMs is the time the player saved with the timer; set in the
 	// judge's queue to compare with the hours.
 	TimerMs int64 `json:"timerMs"`
@@ -322,6 +323,7 @@ type ReportEffect struct {
 	Name    string `json:"name"`
 	Kind    string `json:"kind"`
 	Blocked bool   `json:"blocked"`
+	Concept string `json:"concept,omitempty"`
 }
 
 // OutcomePreview is how the player's total would change with each outcome
@@ -448,6 +450,15 @@ type GrantItemRequest struct {
 	RequestID    string `json:"requestId"`
 	TargetUserID int64  `json:"targetUserId"`
 	DefID        string `json:"defId"`
+	Reason       string `json:"reason"`
+}
+
+const MaxPointGrant = 1000
+
+type GrantPointsRequest struct {
+	RequestID    string `json:"requestId"`
+	TargetUserID int64  `json:"targetUserId"`
+	Points       int    `json:"points"`
 	Reason       string `json:"reason"`
 }
 

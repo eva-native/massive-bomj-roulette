@@ -8,8 +8,8 @@ import { useLogout, useMe } from '@/api/hooks'
 import { useEventStream, usePlayer, useQueue } from '@/api/play'
 import { Button } from '@/components/Button'
 import { buttonClass } from '@/components/buttonClass'
-import { ErrorText, Loading } from '@/components/ui'
-import { ProfileInitials, ProfileRoles } from '@/components/AppShell'
+import { Avatar, ErrorText, Loading } from '@/components/ui'
+import { ProfileRoles } from '@/components/AppShell'
 import { RULES_URL } from '@/lib/links'
 import { needsAction } from '@/lib/itemState'
 import { useDisplayPref } from '@/lib/displayPrefs'
@@ -81,17 +81,11 @@ export function EventLayout() {
   const canJoin = !ev.settings.inviteOnly || invite !== '' || Boolean(me?.isAdmin) || ev.members.some((m) => m.userId === me?.id)
   const tabs = [
     { to: '', label: 'Таблица' },
-    {
+    ...(ev.me?.isParticipant ? [{
       to: 'play', label: 'Мой ход',
-      unavailable: !ev.me?.isParticipant,
-      action: !ev.me?.isParticipant && ev.status === 'active' ? () => {
-        const entry = document.getElementById('event-entry')
-        entry?.scrollIntoView?.({ block: 'center' })
-        entry?.focus({ preventScroll: true })
-      } : undefined,
       accessibleLabel: running ? 'Мой ход — таймер идёт' : waits ? 'Мой ход — ждёт вас' : undefined,
       mark: running ? 'timer' as const : waits ? 'action' as const : undefined,
-    },
+    }] : []),
     ...(isJudge ? [{ to: 'judge', label: 'Судья', count: showBadge ? judgeCount : undefined }] : []),
     { to: 'members', label: 'Участники' },
     { to: 'games', label: 'Игры' },
@@ -102,8 +96,8 @@ export function EventLayout() {
 
   return (
     <main className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 has-[.sr-only:only-child]:-mb-4">
-        <h1 className="sr-only">{ev.title}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-bold">{ev.title}</h1>
         {!ev.me?.isParticipant &&
           ev.status === 'active' &&
           (me ? (
@@ -138,7 +132,7 @@ export function EventLayout() {
 
       {navSlot && createPortal(<EventTabs base={base} tabs={tabs} active={active} chip={me && <><span className="min-w-0 max-w-19 truncate font-semibold">{nickname || me.name}</span>{own.data && <span className="shrink-0 font-mono whitespace-nowrap accent-primary">· {own.data.points}</span>}</>} profile={
         <div className="flex min-w-0 items-center gap-3">
-          <ProfileInitials name={nickname || me?.name || 'Зритель'} />
+          <Avatar name={nickname || me?.name || 'Зритель'} url={me?.avatarUrl} />
           <div className="min-w-0">
             <strong>{nickname || me?.name || 'Зритель'}</strong>
             {own.data && <div className="font-mono text-xs accent-primary">{own.data.points} очк.</div>}

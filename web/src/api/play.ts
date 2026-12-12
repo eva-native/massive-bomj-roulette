@@ -12,6 +12,7 @@ import type {
   EditReviewRequest,
   FinishRequest,
   GrantItemRequest,
+  GrantPointsRequest,
   GrantItemResponse,
   LeaderboardRow,
   PlayTime,
@@ -187,6 +188,12 @@ export function useGrantItem(slug: string) {
     mutationFn: (req: GrantItemRequest) => api<GrantItemResponse>(`${base(slug)}/grants`, { method: 'POST', json: req }),
     onSuccess: () => { void refresh() },
   })
+}
+
+export function useGrantPoints(slug: string) {
+  return useEventAction(slug, (req: GrantPointsRequest) =>
+    api<void>(`${base(slug)}/point-grants`, { method: 'POST', json: req }),
+  )
 }
 
 export function useConfirmItem(slug: string) {
