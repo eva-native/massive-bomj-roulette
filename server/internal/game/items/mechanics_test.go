@@ -473,13 +473,88 @@ func TestFirstGamePoolEffectWins(t *testing.T) {
 			if slices.Contains(sc.wheel(a), "borrow_game") != (tt.first == "borrow_game") {
 				t.Fatal("availability of «Чужая игра» contradicts the first result")
 			}
-			spinItems(sc, a, tt.second, "ne_shturm")
+			sc.spin(a, tt.second)
+			if slices.Contains(sc.wheel(a), "borrow_game") {
+				t.Fatal("the third spin still offers «Чужая игра» after a closed pool")
+			}
+			sc.spin(a, "ne_shturm")
 			if tt.first == "borrow_game" {
 				sc.choose(a, int64(b))
 			} else {
 				sc.expectSteps(a, game.StepSpinGame, game.StepPlay)
 			}
 			sc.expectWheel(a, tt.want)
+		})
+	}
+}
+
+func TestClosedPoolAlsoExcludesBorrowFromManualItemChoice(t *testing.T) {
+	for _, private := range []string{"smuta", "zemsky_sobor"} {
+		t.Run(private, func(t *testing.T) {
+			sc := newScenario(t)
+			a, b := sc.player("Алиса"), sc.player("Боб")
+			sc.addGame("Своя игра", 10, 80, 2015, a)
+			sc.addGame("Игра друга", 10, 80, 2015, b)
+
+			startGame(sc, a, "Своя игра", "pick_item")
+			sc.play(a, game.OutcomeCompleted, 10)
+			spinItems(sc, a, "borrow_game", private)
+			sc.mustUse(a, "pick_item")
+			turn, choice := sc.s.CurrentTurn(a), sc.step(a)
+			options := sc.e.ItemOptions(sc.s, turn, choice)
+			borrow := int64(slices.Index(choice.ItemChoices, "borrow_game") + 1)
+			if _, available := options[borrow]; available || borrow == 0 {
+				t.Fatal("expected «Чужая игра» to be filtered from the prepared choices")
+			}
+			expectErr(t, sc.e.Choose(sc.s, a, choice.ID, borrow), game.ErrNotAllowed)
+			sc.choose(a, int64(slices.Index(choice.ItemChoices, "ne_shturm")+1))
+			sc.clearItemSpins(a)
+			sc.choose(a, int64(b))
+			sc.expectWheel(a, "Игра друга")
+		})
+	}
+}
+
+func TestPlotArmorRestoresGameSpinAfterForcedLuckyWheel(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		name := "with bonus reference"
+		if legacy {
+			name = "older saved turn"
+		}
+		t.Run(name, func(t *testing.T) {
+			sc := newScenario(t)
+			a := sc.player("Алиса")
+			g1 := sc.addGame("G1", 10, 80, 2015, a)
+			sc.spin(a, "putin_vote")
+			sc.spin(a, "lucky_wheel")
+			if sc.item(a, "lucky_wheel").Placement != game.PlaceUsed {
+				t.Fatal("«Колесо удачи» was not forced")
+			}
+			if legacy {
+				for _, step := range sc.s.CurrentTurn(a).Steps {
+					step.ForcedGameChoiceBy = 0
+				}
+			}
+			sc.spin(a, "plot_armor")
+			sc.roundTrip()
+			// A regular spin is rebuilt from the eligible pool, without the
+			// options saved before the game-choice bonus was blocked.
+			sc.addGame("G2", 10, 80, 2015, a)
+			turn, step := sc.s.CurrentTurn(a), sc.step(a)
+			if kind := sc.e.StepKind(sc.s, turn, step); kind != game.StepSpinGame {
+				t.Fatalf("blocked choice step = %s, want spin_game", kind)
+			}
+			expectErr(t, sc.e.Choose(sc.s, a, step.ID, g1.ID), game.ErrWrongStep)
+			sc.expectWheel(a, "G1", "G2")
+			if _, err := sc.e.UndoLastStep(sc.s, sc.judge, a); err != nil {
+				t.Fatal(err)
+			}
+			sc.spin(a, "ne_shturm")
+			if kind := sc.e.StepKind(sc.s, turn, sc.step(a)); kind != game.StepChooseGame {
+				t.Fatalf("step after undo = %s, want choose_game", kind)
+			}
+			sc.choose(a, g1.ID)
+			sc.expectSteps(a, game.StepPlay)
 		})
 	}
 }

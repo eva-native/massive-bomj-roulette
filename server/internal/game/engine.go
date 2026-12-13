@@ -217,7 +217,10 @@ func (r *run) wheelFor(t *Turn, st *Step) (WheelKind, []Sector, error) {
 		if len(sectors) > 0 && sectors[0].Private {
 			break
 		}
-		allowed := st.Options // earlier saved spins kept the filtered game IDs here
+		var allowed []int64
+		if st.Kind == StepSpinGame {
+			allowed = st.Options // earlier saved spins kept the filtered game IDs here
+		}
 		if n := len(st.GameFilters); n > 0 {
 			allowed = st.GameFilters[n-1].Games
 		}
@@ -235,11 +238,14 @@ func (r *run) wheelFor(t *Turn, st *Step) (WheelKind, []Sector, error) {
 	return wheel, sectors, err
 }
 
-// StepKind treats an earlier forced game choice as a spin when a later item
-// selects a private pool. Keeping the original step means undo restores it.
+// StepKind treats a game choice as a spin when a private pool takes over or the
+// effect that forced the choice is blocked. Keeping the step lets undo restore it.
 func (e *Engine) StepKind(s *State, t *Turn, st *Step) StepKind {
-	if st.Kind == StepChooseGame && ((!st.Done && e.on(s).privatePool(t) != "") || st.SpinID != 0) {
-		return StepSpinGame
+	if st.Kind == StepChooseGame {
+		r := e.on(s)
+		if st.SpinID != 0 || !st.Done && (r.privatePool(t) != "" || r.forcedGameChoiceSuppressed(t, st)) {
+			return StepSpinGame
+		}
 	}
 	return st.Kind
 }
@@ -298,10 +304,15 @@ func (r *run) recordSpin(t *Turn, st *Step, wheel WheelKind, sectors []Sector, i
 // itemWheel lists enabled items of the given kinds with the event's weights.
 func (r *run) itemWheel(t *Turn, kinds ...Kind) []Sector {
 	var out []Sector
-	first := r.firstGamePoolItem(r.turnItems(t), false)
-	private := first != nil && len(r.def(first).SpecialGames) > 0
+	privateRolled := slices.ContainsFunc(r.s.Spins, func(sp *Spin) bool {
+		if sp.TurnID != t.ID || sp.Voided || sp.Wheel != WheelItems {
+			return false
+		}
+		d := r.e.cat.Def(sp.Picked().DefID)
+		return d != nil && len(d.SpecialGames) > 0
+	})
 	for _, d := range r.e.cat.All() {
-		if d.Retired || !slices.Contains(kinds, d.Kind) || r.s.Settings.Disabled[d.ID] || private && d.BorrowsGamePool {
+		if d.Retired || !slices.Contains(kinds, d.Kind) || r.s.Settings.Disabled[d.ID] || privateRolled && d.BorrowsGamePool {
 			continue
 		}
 		w := d.Weight
@@ -416,13 +427,13 @@ func (r *run) isGamePoolItem(it *Item) bool {
 }
 
 func (r *run) gamePoolItem(t *Turn) *Item {
-	return r.firstGamePoolItem(r.turnItems(t), true)
+	return r.firstGamePoolItem(r.turnItems(t))
 }
 
-func (r *run) firstGamePoolItem(group []*Item, activeOnly bool) *Item {
+func (r *run) firstGamePoolItem(group []*Item) *Item {
 	var first *Item
 	for _, it := range group {
-		if r.isGamePoolItem(it) && (first == nil || it.Seq < first.Seq) && (!activeOnly || !r.blocked(it, group)) {
+		if r.isGamePoolItem(it) && (first == nil || it.Seq < first.Seq) && !r.blocked(it, group) {
 			first = it
 		}
 	}
@@ -910,7 +921,7 @@ func (e *Engine) SnapshotEffects(s *State, pt *Playthrough) []ReportEffect {
 			group = append(group, it)
 		}
 	}
-	first := r.firstGamePoolItem(group, true)
+	first := r.firstGamePoolItem(group)
 	out := make([]ReportEffect, 0, len(group))
 	for _, it := range group {
 		d := r.def(it)
@@ -990,7 +1001,7 @@ func (e *Engine) SetInput(s *State, actor PlayerID, itemID int64, values map[str
 	if !judge && (!s.IsParticipant(actor) || e.PendingReceipt(s, s.CurrentTurn(actor)) != nil) {
 		return ErrNotAllowed
 	}
-	if MovieReportStep(s, it) != nil {
+	if _, step := MovieReportStep(s, it); step != nil {
 		return fmt.Errorf("%w: отправьте отзыв о фильме через шаг «Просмотр фильма»", ErrNotAllowed)
 	}
 	if !judge && d.NeedsConfirm && (it.Confirmed || it.Submitted) {
@@ -1164,7 +1175,7 @@ func (r *run) checkUse(actor PlayerID, itemID int64) (*Item, *Def, *Turn, error)
 			return nil, nil, nil, fmt.Errorf("%w: применяется сразу после крутки", ErrNotAllowed)
 		}
 	case UseInsteadOfGameSpin:
-		if cur == nil || cur.Kind != StepSpinGame {
+		if cur == nil || r.e.StepKind(r.s, t, cur) != StepSpinGame {
 			return nil, nil, nil, fmt.Errorf("%w: применяется вместо крутки колеса игр", ErrNotAllowed)
 		}
 		if r.privatePool(t) != "" {

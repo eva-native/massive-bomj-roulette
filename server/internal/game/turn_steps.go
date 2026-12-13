@@ -42,6 +42,41 @@ func (r *run) stepAvailable(t *Turn, st *Step) bool {
 		(!r.def(it).BorrowsGamePool || r.gamePoolItem(t) == it)
 }
 
+// A forced game choice is only available while the effect that activated its
+// bonus works. Undoing a later blocker exposes the original choice again.
+func (r *run) forcedGameChoiceSuppressed(t *Turn, st *Step) bool {
+	bonusID := st.ForcedGameChoiceBy
+	if bonusID != 0 {
+		if bonus := r.s.Item(bonusID); bonus == nil || bonus.Placement == PlaceVoided {
+			return true
+		}
+	} else {
+		// Old saved choices have no link. Only infer it for a base step
+		// with exactly one spent game-choice bonus, which was forced.
+		if st.CreatedBy != 0 {
+			return false
+		}
+		for _, it := range r.s.Items {
+			if it.TurnID != t.ID || it.Placement != PlaceUsed || r.def(it).Use != UseInsteadOfGameSpin {
+				continue
+			}
+			if bonusID != 0 || !it.Forced {
+				return false
+			}
+			bonusID = it.ID
+		}
+	}
+	if bonusID != 0 {
+		group := r.turnItems(t)
+		for _, it := range r.s.Items {
+			if it.Player == t.Player && it.FinishedBy == bonusID && r.blocked(it, group) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // PendingReceipt only applies to live, unacknowledged rolls of the turn.
 func (e *Engine) PendingReceipt(s *State, t *Turn) *Spin {
 	if t != nil {
@@ -152,8 +187,9 @@ func (e *Engine) WatchMovie(s *State, actor PlayerID, stepID int64, rating int, 
 	return ErrWrongStep
 }
 
-// MovieReportStep also finds reports carried from an earlier technical drop.
-func MovieReportStep(s *State, it *Item) *Step {
+// MovieReportStep finds the original turn and step even after the item moves
+// to another turn on a technical drop.
+func MovieReportStep(s *State, it *Item) (*Turn, *Step) {
 	turnID := it.TurnID
 	if sp := s.Spin(it.SpinID); sp != nil {
 		turnID = sp.TurnID
@@ -164,8 +200,8 @@ func MovieReportStep(s *State, it *Item) *Step {
 			return st.CreatedBy == it.ID && st.Kind == StepWatchMovie
 		})
 		if i >= 0 {
-			return t.Steps[i]
+			return t, t.Steps[i]
 		}
 	}
-	return nil
+	return nil, nil
 }

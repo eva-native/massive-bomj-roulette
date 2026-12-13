@@ -124,9 +124,11 @@ type Step struct {
 	ChoiceBy    int64     `json:",omitempty"`
 	ItemChoices []string  `json:",omitempty"`
 	ChoiceWheel WheelKind `json:",omitempty"`
-	Options     []int64   // choose_game: allowed game ids
-	Result      int64     // spin/choose result: item, game, movie or player id
-	SpinID      int64
+	// ForcedGameChoiceBy records the bonus forced to replace the game spin.
+	ForcedGameChoiceBy int64   `json:",omitempty"`
+	Options            []int64 // choose_game: allowed game ids
+	Result             int64   // spin/choose result: item, game, movie or player id
+	SpinID             int64
 }
 
 type Turn struct {

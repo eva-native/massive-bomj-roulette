@@ -298,7 +298,7 @@ func movieView(ss *session, id int64, title string) api.Movie {
 	return meta
 }
 
-func movieReviewView(ss *session, it *game.Item) *api.MovieReview {
+func movieReviewView(ss *session, it *game.Item, step *game.Step) *api.MovieReview {
 	report := it.MovieReport
 	if report == nil {
 		return nil
@@ -306,12 +306,8 @@ func movieReviewView(ss *session, it *game.Item) *api.MovieReview {
 	if !it.Confirmed && !ss.member.IsJudge && ss.viewerID() != it.Player {
 		return nil
 	}
-	st := game.MovieReportStep(ss.st, it)
-	if st == nil {
-		return nil
-	}
 	return &api.MovieReview{
-		StepID: st.ID, Movie: movieView(ss, report.Movie, report.Title), Rating: report.Rating,
+		StepID: step.ID, Movie: movieView(ss, report.Movie, report.Title), Rating: report.Rating,
 		Review: report.Review, Rejected: it.Rejected, RejectReason: it.RejectReason,
 	}
 }
@@ -341,8 +337,11 @@ func (s *Service) playthroughView(ss *session, pt *game.Playthrough, entries []g
 		}
 	}
 	for _, it := range ss.st.Items {
-		if it.MovieReport != nil && it.Placement != game.PlaceVoided && slices.Contains(it.Chain, pt.ID) {
-			if report := movieReviewView(ss, it); report != nil {
+		if it.MovieReport == nil || it.Placement == game.PlaceVoided || it.Player != pt.Player {
+			continue
+		}
+		if origin, step := game.MovieReportStep(ss.st, it); step != nil && origin.Playthrough == pt.ID {
+			if report := movieReviewView(ss, it, step); report != nil {
 				v.MovieReviews = append(v.MovieReviews, *report)
 			}
 		}
@@ -364,8 +363,10 @@ func (s *Service) itemView(ss *session, it *game.Item, t *game.Turn) api.ItemVie
 	v.Name, v.Concept, v.Kind, v.NeedsConfirm = d.Name, d.Concept, string(d.Kind), d.NeedsConfirm
 	v.Note = s.eng.Note(ss.st, it.ID)
 	v.Locked = s.eng.InputLocked(ss.st, it.ID)
-	if game.MovieReportStep(ss.st, it) != nil {
-		v.MovieReview = movieReviewView(ss, it)
+	if origin, step := game.MovieReportStep(ss.st, it); step != nil {
+		if origin == t {
+			v.MovieReview = movieReviewView(ss, it, step)
+		}
 	} else {
 		for _, f := range d.Input {
 			v.Fields = append(v.Fields, api.FieldView{
@@ -467,12 +468,17 @@ func (s *Service) queue(ss *session) []api.QueueEntry {
 		if !game.PlayerFieldsFilled(d, it) {
 			continue
 		}
-		iv := s.itemView(ss, it, ss.st.Turn(it.TurnID))
+		turn := ss.st.Turn(it.TurnID)
+		var playthroughID int64
+		if origin, step := game.MovieReportStep(ss.st, it); step != nil {
+			turn, playthroughID = origin, origin.Playthrough
+		} else if len(it.Chain) > 0 {
+			playthroughID = it.Chain[len(it.Chain)-1]
+		}
+		iv := s.itemView(ss, it, turn)
 		e := api.QueueEntry{Kind: "item", ID: it.ID, Player: ss.names[it.Player], Title: d.Name, Item: &iv}
-		if len(it.Chain) > 0 {
-			if pt := ss.st.Playthrough(it.Chain[len(it.Chain)-1]); pt != nil {
-				e.Game = s.gameTitle(ss, pt.Game)
-			}
+		if pt := ss.st.Playthrough(playthroughID); pt != nil {
+			e.Game = s.gameTitle(ss, pt.Game)
 		}
 		out = append(out, e)
 	}

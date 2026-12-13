@@ -79,6 +79,88 @@ func TestBabinaReviewIsPublishedOnlyAfterConfirmation(t *testing.T) {
 	}
 }
 
+func TestBabinaReviewStaysWithTheGameThatTechnicallyDropped(t *testing.T) {
+	f := newFixture(t)
+	ev, err := f.events.Get(f.ctx, "lbr", f.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := ev.Settings
+	settings.Disabled = slices.DeleteFunc(settings.Disabled, func(id string) bool { return id == "babina" })
+	if _, err := f.events.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &settings}); err != nil {
+		t.Fatal(err)
+	}
+	f.addGame(f.alice, "Исходная игра", 10, 80, 2015)
+	f.addGame(f.bob, "Следующая игра", 10, 80, 2015)
+	if _, err := f.events.AddMovie(f.ctx, f.bob, "lbr", api.MovieInput{Title: "Шрек"}); err != nil {
+		t.Fatal(err)
+	}
+	f.spin(f.alice, "babina")
+	f.spin(f.alice, "ne_shturm")
+	f.spin(f.alice, "ne_shturm")
+	f.spin(f.alice, "Исходная игра")
+	turn := f.spin(f.alice, "Шрек").View.Turn
+	req := api.WatchMovieRequest{Rating: 9, Review: "Хороший фильм"}
+	view, err := f.play.WatchMovie(f.ctx, "lbr", f.alice, turn.Current.ID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalID, itemID := view.Turn.Playthrough.ID, view.Turn.Items[0].ID
+
+	publicView := func() api.PlayerView {
+		t.Helper()
+		view, err := f.play.Player(f.ctx, "lbr", nil, f.alice.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	checkOriginal := func(view api.PlayerView, published bool) {
+		t.Helper()
+		for _, pt := range view.History {
+			if pt.ID != originalID {
+				continue
+			}
+			if !published && len(pt.MovieReviews) != 0 {
+				t.Fatalf("unconfirmed movie review leaked: %+v", pt.MovieReviews)
+			}
+			if published && (len(pt.MovieReviews) != 1 || pt.MovieReviews[0].Rating != req.Rating || pt.MovieReviews[0].Review != req.Review) {
+				t.Fatalf("published reviews on original game: %+v", pt.MovieReviews)
+			}
+			return
+		}
+		t.Fatal("technically dropped game is missing from history")
+	}
+
+	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, view.Turn.Current.ID, api.FinishRequest{Outcome: "tech"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.play.ConfirmGame(f.ctx, "lbr", f.admin, originalID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	checkOriginal(publicView(), false)
+	queue, err := f.play.Queue(f.ctx, "lbr", f.admin)
+	if err != nil || len(queue) != 1 || queue[0].ID != itemID || queue[0].Game != "Исходная игра" ||
+		queue[0].Item.MovieReview == nil || queue[0].Item.MovieReview.Review != req.Review {
+		t.Fatalf("review in the judge's queue after the drop: %+v, %v", queue, err)
+	}
+	if err := f.play.ConfirmItem(f.ctx, "lbr", f.admin, itemID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	checkOriginal(publicView(), true)
+
+	f.spin(f.alice, "Следующая игра")
+	public := publicView()
+	checkOriginal(public, true)
+	if len(public.Turn.Playthrough.MovieReviews) != 0 {
+		t.Fatalf("review moved to next game: %+v", public.Turn.Playthrough.MovieReviews)
+	}
+	i := slices.IndexFunc(public.Turn.Items, func(item api.ItemView) bool { return item.ID == itemID })
+	if i < 0 || public.Turn.Items[i].MovieReview != nil {
+		t.Fatalf("carried item must not show the old review: %+v", public.Turn.Items)
+	}
+}
+
 func TestEditOwnReview(t *testing.T) {
 	f := newFixture(t)
 	f.addGame(f.alice, "G", 10, 80, 2015)

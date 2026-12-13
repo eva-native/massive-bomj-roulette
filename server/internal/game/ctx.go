@@ -293,7 +293,7 @@ func (u *UseOps) ResetWheel() {
 // the same wheel.
 func (u *UseOps) ReplaceGameSpinWithChoice() error {
 	st := u.r.nextStep(u.turn)
-	if st == nil || st.Kind != StepSpinGame {
+	if st == nil || u.r.e.StepKind(u.r.s, u.turn, st) != StepSpinGame {
 		return fmt.Errorf("%w: сейчас не крутка колеса игр", ErrNotAllowed)
 	}
 	return u.r.gameSpinToChoice(u.turn, st)
@@ -309,6 +309,7 @@ func (r *run) gameSpinToChoice(t *Turn, st *Step) error {
 		return err
 	}
 	st.Kind = StepChooseGame
+	st.ForcedGameChoiceBy = 0
 	st.Options = st.Options[:0]
 	for _, sec := range sectors {
 		st.Options = append(st.Options, sec.ID)
@@ -351,8 +352,10 @@ func (ri *RolledItem) ForceActivate() {
 	case UseInsteadOfGameSpin:
 		ri.item.Placement = PlaceUsed
 		for _, st := range ri.turn.Steps {
-			if st.Kind == StepSpinGame && !st.Done {
-				_ = ri.r.gameSpinToChoice(ri.turn, st) // an empty wheel leaves the spin as it is
+			if !st.Done && ri.r.e.StepKind(ri.r.s, ri.turn, st) == StepSpinGame {
+				if err := ri.r.gameSpinToChoice(ri.turn, st); err == nil {
+					st.ForcedGameChoiceBy = ri.item.ID
+				}
 				break
 			}
 		}

@@ -271,7 +271,7 @@ func (c *Catalog) All() []*Def { return c.order }
 // 4: selected item wheels, matching-title rerolls, shared scores and inventory awards.
 // 5: rewinds release alphabet filters and replacement spins honor forced choices.
 // 8: recover empty game choices narrowed by Alphabet.
-const engineRules = 11 // first game pool, mandatory item receipt, Deal and movie steps
+const engineRules = 12 // closed-pool roll excludes new borrow rolls; blocked forced game choices
 
 // Fingerprint identifies this version of the rules: the engine's rules, item
 // texts, flags, fields, parameters and the mechanics' type and settings. It
