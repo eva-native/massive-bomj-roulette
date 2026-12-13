@@ -1,14 +1,6 @@
 package items
 
-import (
-	"errors"
-
-	"github.com/eva-native/massive-bomj-roulette/server/internal/game"
-)
-
-var (
-	errAlreadyUsed = errors.New("уже использовано")
-)
+import "github.com/eva-native/massive-bomj-roulette/server/internal/game"
 
 // babina adds a movie wheel spin and gives +10 once the movie is watched and
 // the judge confirms it.

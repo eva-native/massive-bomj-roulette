@@ -228,6 +228,5 @@ func isRuleRefusal(err error) bool {
 			return true
 		}
 	}
-	// Item hooks refuse with plain errors («уже использовано»).
-	return err.Error() == "уже использовано" || err.Error() == "игра ещё не выпала"
+	return false
 }
