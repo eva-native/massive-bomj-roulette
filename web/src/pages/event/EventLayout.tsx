@@ -39,14 +39,14 @@ export function EventLayout() {
   const queue = useQueue(slug, Boolean(event.data?.me?.isJudge && event.data.status === 'active'))
   const own = usePlayer(slug, event.data?.me?.isParticipant ? me?.id : undefined)
   const turn = own.data?.turn
-  const playing = turn?.playthrough
+  const playing = turn?.current?.kind === 'play' ? turn.playthrough : null
   const running = useTimerRunning(playing && !playing.outcome && event.data?.status === 'active' ? timerKey(slug, playing.id) : undefined)
   const canAct = own.data?.canAct === true
   const current = turn?.current
-  const stepReady = canAct && !turn?.waiting && (current?.kind === 'play' ||
+  const stepReady = canAct && !turn?.waiting && (current?.kind === 'play' || current?.kind === 'watch_movie' ||
     Boolean(current?.options.length) || Boolean(turn?.wheel?.sectors.some((sector) => sector.weight > 0)))
   const waits = event.data?.status === 'active' && (
-    stepReady || turn?.items.some((item) => needsAction(item, { own: true, canAct })) === true
+    Boolean(turn?.receipt) || stepReady || turn?.items.some((item) => needsAction(item, { own: true, canAct })) === true
   )
   const base = `/e/${encodeURIComponent(slug)}`
   const location = useLocation()

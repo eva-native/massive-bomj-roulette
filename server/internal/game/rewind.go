@@ -52,6 +52,11 @@ func (r *run) rewindTo(t *Turn, anchor *Step) error {
 	}
 
 	for _, st := range t.Steps {
+		if undo[st.ID] && st.Kind == StepWatchMovie {
+			it := r.s.Item(st.CreatedBy)
+			it.MovieReport, it.Input = nil, nil
+			it.Submitted, it.Confirmed, it.Rejected, it.RejectReason = false, false, false, ""
+		}
 		st.GameFilters = slices.DeleteFunc(st.GameFilters, func(filter GameFilter) bool {
 			return r.s.Item(filter.Item).Placement == PlaceVoided
 		})
@@ -70,12 +75,17 @@ func (r *run) rewindTo(t *Turn, anchor *Step) error {
 		}
 	}
 	t.Steps = slices.DeleteFunc(t.Steps, func(st *Step) bool { return removed[st.ID] })
+	if anchor.Kind == StepChooseDeal && anchor.Result == DealDecline {
+		r.s.Item(anchor.CreatedBy).State = nil
+	}
 	anchor.Done, anchor.DoneSeq, anchor.Result, anchor.SpinID = false, 0, 0, 0
 
 	t.Game = 0
-	for _, sp := range r.s.Spins {
-		if sp.TurnID == t.ID && sp.Wheel == WheelGames && !sp.Voided {
-			t.Game = sp.Picked().ID
+	var lastSeq int64
+	for _, step := range t.Steps {
+		if step.Done && step.DoneSeq > lastSeq && (step.Kind == StepSpinGame || step.Kind == StepChooseGame) {
+			t.Game = step.Result
+			lastSeq = step.DoneSeq
 		}
 	}
 	return nil

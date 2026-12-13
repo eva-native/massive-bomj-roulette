@@ -12,7 +12,7 @@ import (
 
 var wheelNames = map[game.WheelKind]string{
 	game.WheelItems: "колесо предметов",
-	game.WheelDrops: "колесо дроп-дебаффов",
+	game.WheelDrops: "колесо дебаффов",
 	game.WheelGames: "колесо игр",
 	game.WheelMovie: "киноколесо",
 }
@@ -111,8 +111,16 @@ func (s *Service) turnView(ss *session, t *game.Turn, entries []game.Entry) api.
 			break
 		}
 	}
-	cur := t.CurrentStep()
+	cur := s.eng.CurrentStep(ss.st, t)
+	if sp := s.eng.PendingReceipt(ss.st, t); sp != nil {
+		picked := sp.Picked()
+		tv.Receipt = &api.ItemReceipt{SpinID: sp.ID, Item: s.sectorView(picked), Concept: s.def(picked.DefID).Concept}
+		cur = nil
+	}
 	for _, st := range t.Steps {
+		if !st.Done && !s.eng.StepAvailable(ss.st, t, st) {
+			continue
+		}
 		sv := s.stepView(ss, t, st)
 		tv.Steps = append(tv.Steps, sv)
 		if st == cur {
@@ -243,6 +251,8 @@ func (s *Service) stepView(ss *session, t *game.Turn, st *game.Step) api.StepVie
 			}
 		case game.StepChoosePlayer:
 			sv.Result = ss.name(game.PlayerID(st.Result))
+		case game.StepChooseDeal:
+			sv.Result = "Отказался от сделки"
 		}
 	}
 	switch kind {
@@ -268,8 +278,42 @@ func (s *Service) stepView(ss *session, t *game.Turn, st *game.Step) api.StepVie
 				sv.Options = append(sv.Options, api.Option{ID: int64(p.ID), Label: p.Name})
 			}
 		}
+	case game.StepChooseDeal:
+		sv.Options = []api.Option{{ID: game.DealApply, Label: "Применить"}, {ID: game.DealDecline, Label: "Отказаться"}}
+	case game.StepWatchMovie:
+		if movie := s.eng.MovieForStep(ss.st, t, st); movie.ID != 0 {
+			meta := movieView(ss, movie.ID, movie.Title)
+			sv.Movie = &meta
+		}
 	}
 	return sv
+}
+
+func movieView(ss *session, id int64, title string) api.Movie {
+	meta := ss.movieMetadata[id]
+	meta.ID = id
+	if meta.Title == "" {
+		meta.Title = title
+	}
+	return meta
+}
+
+func movieReviewView(ss *session, it *game.Item) *api.MovieReview {
+	report := it.MovieReport
+	if report == nil {
+		return nil
+	}
+	if !it.Confirmed && !ss.member.IsJudge && ss.viewerID() != it.Player {
+		return nil
+	}
+	st := game.MovieReportStep(ss.st, it)
+	if st == nil {
+		return nil
+	}
+	return &api.MovieReview{
+		StepID: st.ID, Movie: movieView(ss, report.Movie, report.Title), Rating: report.Rating,
+		Review: report.Review, Rejected: it.Rejected, RejectReason: it.RejectReason,
+	}
 }
 
 func (s *Service) playthroughView(ss *session, pt *game.Playthrough, entries []game.Entry) api.PlaythroughView {
@@ -296,6 +340,13 @@ func (s *Service) playthroughView(ss *session, pt *game.Playthrough, entries []g
 			})
 		}
 	}
+	for _, it := range ss.st.Items {
+		if it.MovieReport != nil && it.Placement != game.PlaceVoided && slices.Contains(it.Chain, pt.ID) {
+			if report := movieReviewView(ss, it); report != nil {
+				v.MovieReviews = append(v.MovieReviews, *report)
+			}
+		}
+	}
 	return v
 }
 
@@ -313,10 +364,14 @@ func (s *Service) itemView(ss *session, it *game.Item, t *game.Turn) api.ItemVie
 	v.Name, v.Concept, v.Kind, v.NeedsConfirm = d.Name, d.Concept, string(d.Kind), d.NeedsConfirm
 	v.Note = s.eng.Note(ss.st, it.ID)
 	v.Locked = s.eng.InputLocked(ss.st, it.ID)
-	for _, f := range d.Input {
-		v.Fields = append(v.Fields, api.FieldView{
-			Name: f.Name, Label: f.Label, Type: string(f.Type), By: string(f.By), Optional: f.Optional, Value: it.Input[f.Name],
-		})
+	if game.MovieReportStep(ss.st, it) != nil {
+		v.MovieReview = movieReviewView(ss, it)
+	} else {
+		for _, f := range d.Input {
+			v.Fields = append(v.Fields, api.FieldView{
+				Name: f.Name, Label: f.Label, Type: string(f.Type), By: string(f.By), Optional: f.Optional, Value: it.Input[f.Name],
+			})
+		}
 	}
 	if d.Lifetime > 1 && t != nil && t.Playthrough != 0 {
 		if i := slices.Index(it.Chain, t.Playthrough); i >= 0 {
@@ -339,6 +394,9 @@ func (s *Service) leaderboard(ss *session) []api.LeaderboardRow {
 	totals := game.Totals(entries)
 	rows := make([]api.LeaderboardRow, 0, len(ss.st.Players))
 	for _, p := range ss.st.Players {
+		if m := ss.members[p.ID]; m.IsJudge && !m.IsParticipant {
+			continue
+		}
 		row := api.LeaderboardRow{Player: ss.names[p.ID], Points: totals[p.ID]}
 		ratingSum := 0
 		for _, pt := range ss.st.Playthroughs {

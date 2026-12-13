@@ -20,6 +20,7 @@ import type {
   PlayerView,
   QueueEntry,
   SpinResult,
+  WatchMovieRequest,
 } from './types.gen'
 
 export const playKeys = {
@@ -143,6 +144,18 @@ function usePlayerAction<V>(slug: string, fn: (v: V) => Promise<PlayerView>) {
 export function useChoose(slug: string) {
   return usePlayerAction(slug, ({ stepId, choice }: { stepId: number; choice: number }) =>
     api<PlayerView>(`${base(slug)}/steps/${stepId}/choose`, { method: 'POST', json: { choice } }),
+  )
+}
+
+export function useAcknowledgeSpin(slug: string) {
+  return usePlayerAction(slug, (spinId: number) =>
+    api<PlayerView>(`${base(slug)}/spins/${spinId}/acknowledge`, { method: 'POST' }),
+  )
+}
+
+export function useWatchMovie(slug: string) {
+  return usePlayerAction(slug, ({ stepId, ...req }: WatchMovieRequest & { stepId: number }) =>
+    api<PlayerView>(`${base(slug)}/steps/${stepId}/watch`, { method: 'POST', json: req }),
   )
 }
 

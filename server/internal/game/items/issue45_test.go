@@ -198,22 +198,6 @@ func TestUndoAlphabetRollRestoresGameWheel(t *testing.T) {
 	sc.expectWheel(a, "Apple", "Ant", "Boat")
 }
 
-func TestVeteranReplacementConsumesForcedItemChoice(t *testing.T) {
-	sc := newScenario(t)
-	a := sc.player("Алиса")
-	sc.addGame("G", 10, 80, 2015, a)
-	startGame(sc, a, "G", "veteran", "putin_vote", "pick_item")
-	sc.roundTrip()
-	sc.mustUse(a, "veteran")
-	sc.expectSteps(a, game.StepChooseItem, game.StepPlay)
-	if sc.item(a, "pick_item").Placement != game.PlaceUsed {
-		t.Fatal("forced choice still in pocket")
-	}
-	sc.choose(a, int64(1+slices.Index(sc.step(a).ItemChoices, "opaaa")))
-	sc.play(a, game.OutcomeCompleted, 10)
-	sc.expectTotal(a, 17+rec+4)
-}
-
 func TestUndoSecondAlphabetKeepsFirstFilter(t *testing.T) {
 	sc := newScenario(t)
 	a := sc.player("Алиса")

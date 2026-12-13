@@ -86,9 +86,7 @@ func TestFinishAPIStillAcceptsLegacyProofWithoutRecordingIt(t *testing.T) {
 	var player api.PlayerView
 	bob.do("GET", event+"/players/"+itoa(ev.Members[1].UserID), nil, http.StatusOK, &player)
 	for player.Turn.Current.Kind != "play" {
-		var spin api.SpinResult
-		bob.do("POST", event+"/steps/"+itoa(player.Turn.Current.ID)+"/spin", nil, http.StatusOK, &spin)
-		player = spin.View
+		player = spinAndReceive(bob, event, player.Turn.Current.ID)
 	}
 	path := event + "/steps/" + itoa(player.Turn.Current.ID) + "/finish"
 	bob.do("POST", path, map[string]any{"outcome": "tech", "hours": 0, "rating": 8}, http.StatusBadRequest, nil)

@@ -128,6 +128,12 @@ func (f *fixture) spin(u *auth.User, label string) api.SpinResult {
 	if err != nil {
 		f.t.Fatalf("spin %q: %v", label, err)
 	}
+	if receipt := res.View.Turn.Receipt; receipt != nil {
+		res.View, err = f.play.AcknowledgeSpin(f.ctx, "lbr", u, receipt.SpinID)
+		if err != nil {
+			f.t.Fatalf("acknowledge %q: %v", label, err)
+		}
+	}
 	return res
 }
 
@@ -200,7 +206,7 @@ func TestFullTurn(t *testing.T) {
 		t.Fatalf("another player sees the preview: %+v, %v", bobSees.Turn.Playthrough.Preview, err)
 	}
 
-	v, err = f.play.Finish(f.ctx, "lbr", f.alice, res.View.Turn.Current.ID, api.FinishRequest{Outcome: "completed", Hours: 25, Review: "Классика"})
+	v, err = f.play.Finish(f.ctx, "lbr", f.alice, res.View.Turn.Current.ID, api.FinishRequest{Outcome: "completed", Hours: 25, Review: "Классика", Rating: new(9)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,6 +332,41 @@ func TestNonParticipantsCannotAct(t *testing.T) {
 	}
 }
 
+func TestFormerParticipantWhoIsJudgeIsNotSelectable(t *testing.T) {
+	f := newFixture(t)
+	f.view(f.bob) // Keep a saved turn so the former player is retained for history.
+	ev, err := f.events.Get(f.ctx, "lbr", f.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := ev.Settings
+	settings.Disabled = slices.DeleteFunc(settings.Disabled, func(id string) bool { return id == "borrow_game" })
+	if _, err := f.events.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &settings}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.events.UpdateMember(f.ctx, f.admin, "lbr", f.bob.ID, api.UpdateMemberRequest{
+		IsJudge: new(true), IsParticipant: new(false),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.spin(f.alice, "borrow_game")
+	f.spin(f.alice, "ne_shturm")
+	step := f.spin(f.alice, "ne_shturm").View.Turn.Current
+	if step.Kind != "choose_player" || len(step.Options) != 0 {
+		t.Fatalf("choices include a non-participant: %+v", step)
+	}
+	if _, err := f.play.Choose(f.ctx, "lbr", f.alice, step.ID, f.bob.ID); err == nil {
+		t.Fatal("server accepted a former player as the pool owner")
+	}
+	rows, err := f.play.Leaderboard(f.ctx, "lbr", nil)
+	if err != nil || len(rows) != 1 || rows[0].Player.ID != f.alice.ID {
+		t.Fatalf("leaderboard = %+v, %v", rows, err)
+	}
+	if _, err := f.play.Queue(f.ctx, "lbr", f.bob); err != nil {
+		t.Fatalf("judge lost access: %v", err)
+	}
+}
+
 func TestPlayersActConcurrently(t *testing.T) {
 	f := newFixture(t)
 	f.addGame(f.alice, "G", 10, 80, 2015)
@@ -345,7 +386,12 @@ func TestPlayersActConcurrently(t *testing.T) {
 					errs <- err
 					return
 				}
-				if _, err := f.play.Spin(f.ctx, "lbr", u, v.Turn.Current.ID); err != nil {
+				res, err := f.play.Spin(f.ctx, "lbr", u, v.Turn.Current.ID)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if _, err := f.play.AcknowledgeSpin(f.ctx, "lbr", u, res.View.Turn.Receipt.SpinID); err != nil {
 					errs <- err
 					return
 				}
@@ -451,7 +497,7 @@ func TestJudgeTools(t *testing.T) {
 	}
 	f.spin(f.alice, "G1")
 	v := f.view(f.alice)
-	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, v.Turn.Current.ID, api.FinishRequest{Outcome: "completed", Hours: 20, Review: "Норм"}); err != nil {
+	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, v.Turn.Current.ID, api.FinishRequest{Outcome: "completed", Hours: 20, Review: "Норм", Rating: new(8)}); err != nil {
 		t.Fatal(err)
 	}
 	ptID := f.view(f.alice).Turn.Playthrough.ID
@@ -484,7 +530,7 @@ func TestFinishFreezesTheEvent(t *testing.T) {
 	}
 	f.spin(f.alice, "G")
 	v := f.view(f.alice)
-	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, v.Turn.Current.ID, api.FinishRequest{Outcome: "completed", Hours: 10, Review: "Норм"}); err != nil {
+	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, v.Turn.Current.ID, api.FinishRequest{Outcome: "completed", Hours: 10, Review: "Норм", Rating: new(8)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.play.ConfirmGame(f.ctx, "lbr", f.admin, f.view(f.alice).Turn.Playthrough.ID, true, ""); err != nil {
@@ -636,16 +682,16 @@ func TestPlayTimeAndReview(t *testing.T) {
 
 	// The review goes with the outcome.
 	step := f.view(f.alice).Turn.Current.ID
-	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, step, api.FinishRequest{Outcome: "completed", Hours: 2, Review: strings.Repeat("я", api.MaxReview+1)}); err == nil {
+	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, step, api.FinishRequest{Outcome: "completed", Hours: 2, Review: strings.Repeat("я", api.MaxReview+1), Rating: new(8)}); err == nil {
 		t.Fatal("a too long review was accepted")
 	}
 	for _, outcome := range []string{"completed", "dropped"} {
 		var invalid *events.InvalidError
-		if _, err := f.play.Finish(f.ctx, "lbr", f.alice, step, api.FinishRequest{Outcome: outcome, Hours: 2, Review: "  "}); !errors.As(err, &invalid) {
+		if _, err := f.play.Finish(f.ctx, "lbr", f.alice, step, api.FinishRequest{Outcome: outcome, Hours: 2, Review: "  ", Rating: new(8)}); !errors.As(err, &invalid) {
 			t.Fatalf("%s without a review: %v", outcome, err)
 		}
 	}
-	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, step, api.FinishRequest{Outcome: "completed", Hours: 2, Review: " Отличная игра "}); err != nil {
+	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, step, api.FinishRequest{Outcome: "completed", Hours: 2, Review: " Отличная игра ", Rating: new(8)}); err != nil {
 		t.Fatal(err)
 	}
 	pt := f.view(f.alice).Turn.Playthrough
@@ -733,7 +779,7 @@ func TestRejectedGameReasonPersists(t *testing.T) {
 	}
 	v := f.spin(f.alice, "G").View
 	stepID, ptID := v.Turn.Current.ID, v.Turn.Playthrough.ID
-	req := api.FinishRequest{Outcome: "completed", Hours: 8, Review: "Обзор"}
+	req := api.FinishRequest{Outcome: "completed", Hours: 8, Review: "Обзор", Rating: new(8)}
 	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, stepID, req); err != nil {
 		t.Fatal(err)
 	}
@@ -777,7 +823,11 @@ func TestJudgeConfirmsOwnOutcome(t *testing.T) {
 				f.spin(f.admin, "ne_shturm")
 			}
 			v := f.spin(f.admin, "G").View
-			if _, err := f.play.Finish(f.ctx, "lbr", f.admin, v.Turn.Current.ID, api.FinishRequest{Outcome: outcome, Hours: 8, Review: "Обзор"}); err != nil {
+			req := api.FinishRequest{Outcome: outcome, Hours: 8, Review: "Обзор"}
+			if outcome != "tech" {
+				req.Rating = new(8)
+			}
+			if _, err := f.play.Finish(f.ctx, "lbr", f.admin, v.Turn.Current.ID, req); err != nil {
 				t.Fatal(err)
 			}
 			if err := f.play.ConfirmGame(f.ctx, "lbr", f.admin, v.Turn.Playthrough.ID, true, ""); err != nil {

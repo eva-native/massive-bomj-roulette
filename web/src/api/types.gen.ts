@@ -293,10 +293,16 @@ export interface TurnView {
    */
   waiting: string;
   privateGamePool?: boolean;
+  receipt?: ItemReceipt;
+}
+export interface ItemReceipt {
+  spinId: number /* int64 */;
+  item: Sector;
+  concept: string;
 }
 export interface StepView {
   id: number /* int64 */;
-  kind: string; // spin_items | spin_drop | choose_player | choose_item | spin_game | choose_game | spin_movie | play
+  kind: string;
   done: boolean;
   /**
    * Result is a short label of what happened ("Зарплата", a game title…).
@@ -310,6 +316,7 @@ export interface StepView {
    * Options for game, player or item choices.
    */
   options: Option[];
+  movie?: Movie;
 }
 export interface Option {
   id: number /* int64 */;
@@ -361,6 +368,15 @@ export interface PlaythroughView {
    * outcome form.
    */
   preview?: OutcomePreview;
+  movieReviews?: MovieReview[];
+}
+export interface MovieReview {
+  stepId: number /* int64 */;
+  movie: Movie;
+  rating: number /* int */;
+  review: string;
+  rejected?: boolean;
+  rejectReason?: string;
 }
 export interface ReportEffect {
   itemId: number /* int64 */;
@@ -415,6 +431,7 @@ export interface ItemView {
   useLabel: string;
   canUse: boolean;
   useHint: string;
+  movieReview?: MovieReview;
 }
 export interface FieldView {
   name: string;
@@ -444,6 +461,10 @@ export interface SpinResult {
 }
 export interface ChooseRequest {
   choice: number /* int64 */;
+}
+export interface WatchMovieRequest {
+  rating: number /* int */;
+  review: string;
 }
 export interface FinishRequest {
   outcome: string; // "completed" | "dropped" | "tech"

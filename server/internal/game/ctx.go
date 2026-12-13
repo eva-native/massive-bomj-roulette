@@ -25,7 +25,9 @@ func (c *Ctx) Param(name string) int { return c.r.s.Settings.Param(c.r.def(c.ite
 func (c *Ctx) Players() []Player {
 	out := make([]Player, 0, len(c.r.s.Players))
 	for _, p := range c.r.s.Players {
-		out = append(out, *p)
+		if !p.Former {
+			out = append(out, *p)
+		}
 	}
 	return out
 }
@@ -70,7 +72,7 @@ func (c *Ctx) GameSpins() []Game {
 }
 
 func (c *Ctx) HasGameChoice() bool {
-	st := c.turn.CurrentStep()
+	st := c.r.nextStep(c.turn)
 	return st != nil && st.Kind == StepChooseGame
 }
 
@@ -202,13 +204,18 @@ func (t *TurnOps) newStep(kind StepKind) *Step {
 
 // AddStep inserts a step after the current one.
 func (t *TurnOps) AddStep(kind StepKind) {
+	if kind == StepSpinMovie {
+		for t.pos < len(t.turn.Steps) && t.turn.Steps[t.pos].Kind == StepChooseDeal {
+			t.pos++
+		}
+	}
 	t.insert(t.newStep(kind), t.pos)
 	t.pos++
 }
 
 // AddGameSpin adds a second game spin once, even if several items request it.
 func (t *TurnOps) AddGameSpin() {
-	if next := t.turn.CurrentStep(); next == nil || next.Kind != StepSpinGame {
+	if next := t.r.nextStep(t.turn); next == nil || next.Kind != StepSpinGame {
 		t.AddStep(StepSpinGame)
 	}
 }
@@ -216,7 +223,7 @@ func (t *TurnOps) AddGameSpin() {
 // AddStepBeforeGameSpin inserts a step before the turn's first pending game spin.
 func (t *TurnOps) AddStepBeforeGameSpin(kind StepKind) {
 	for i, st := range t.turn.Steps {
-		if st.Kind == StepSpinGame && !st.Done {
+		if (st.Kind == StepSpinGame || st.Kind == StepChooseGame) && !st.Done {
 			t.insert(t.newStep(kind), i)
 			if i < t.pos {
 				t.pos++
@@ -263,8 +270,15 @@ func (u *UseOps) RedoLastSpin() error {
 // spins and choices and the playthrough if it was already created.
 func (u *UseOps) RedoGameSpin() error {
 	for _, st := range u.turn.Steps {
-		if st.Done && u.r.e.StepKind(u.r.s, u.turn, st) == StepSpinGame {
-			return u.r.rewindTo(u.turn, st)
+		if st.Done && (st.Kind == StepSpinGame || st.Kind == StepChooseGame) {
+			choseGame := st.Kind == StepChooseGame && st.SpinID == 0
+			if err := u.r.rewindTo(u.turn, st); err != nil {
+				return err
+			}
+			if choseGame {
+				st.Kind, st.Options = StepSpinGame, nil
+			}
+			return nil
 		}
 	}
 	return fmt.Errorf("%w: игра ещё не выпала", ErrNotAllowed)
@@ -278,7 +292,7 @@ func (u *UseOps) ResetWheel() {
 // ReplaceGameSpinWithChoice turns the pending game spin into a choice from
 // the same wheel.
 func (u *UseOps) ReplaceGameSpinWithChoice() error {
-	st := u.turn.CurrentStep()
+	st := u.r.nextStep(u.turn)
 	if st == nil || st.Kind != StepSpinGame {
 		return fmt.Errorf("%w: сейчас не крутка колеса игр", ErrNotAllowed)
 	}
@@ -299,22 +313,6 @@ func (r *run) gameSpinToChoice(t *Turn, st *Step) error {
 	for _, sec := range sectors {
 		st.Options = append(st.Options, sec.ID)
 	}
-	return nil
-}
-
-// RerollSelf voids this item and adds a spin of the effects-and-bonuses wheel
-// before the current step; what it rolls works on the same game.
-func (u *UseOps) RerollSelf() error {
-	st := u.turn.CurrentStep()
-	if st == nil {
-		return fmt.Errorf("%w: ход закончен", ErrNotAllowed)
-	}
-	i, _ := u.turn.step(st.ID)
-	u.r.voidItem(u.item)
-	u.turn.Steps = slices.Insert(u.turn.Steps, i, &Step{
-		ID: u.r.s.id(), Kind: StepSpinItems, CreatedBy: u.item.ID, CreatedSeq: u.r.s.seq(),
-	})
-	u.r.applyForcedChoices(u.turn)
 	return nil
 }
 
@@ -424,20 +422,20 @@ func (u *UseOps) RedoWithGames(ids []int64) error {
 	if err := u.RedoLastSpin(); err != nil {
 		return err
 	}
-	st := u.turn.CurrentStep()
+	st := u.r.nextStep(u.turn)
 	st.GameFilters = append(st.GameFilters, GameFilter{Item: u.item.ID, Games: ids})
 	return nil
 }
 
 func (r *run) itemChoices(t *Turn, wheel WheelKind) []Sector {
 	if wheel == WheelDrops {
-		return r.itemWheel(t.Player, KindDrop)
+		return r.itemWheel(t, KindDrop)
 	}
-	return r.itemWheel(t.Player, KindEffect, KindBonus, KindDrop)
+	return r.itemWheel(t, KindEffect, KindBonus, KindDrop)
 }
 
 func (c *Ctx) CanChooseItem(kind StepKind) bool {
-	st := c.turn.CurrentStep()
+	st := c.r.nextStep(c.turn)
 	if st == nil || st.Kind != kind {
 		return false
 	}
@@ -446,7 +444,7 @@ func (c *Ctx) CanChooseItem(kind StepKind) bool {
 }
 
 func (u *UseOps) ChooseItem(kind StepKind) error {
-	st := u.turn.CurrentStep()
+	st := u.r.nextStep(u.turn)
 	if st == nil || st.Kind != kind {
 		return ErrNotAllowed
 	}

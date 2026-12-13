@@ -62,6 +62,7 @@ func (s *Service) Spin(ctx context.Context, slug string, viewer *auth.User, step
 		if err != nil {
 			return err
 		}
+		sp.AwaitingReceipt = sp.Wheel == game.WheelItems || sp.Wheel == game.WheelDrops
 		var pos []int
 		res.Wheel, pos = s.wheelView(sp.Wheel, sp.Sectors, stepID)
 		res.Result, res.Label = pos[sp.Result], sp.Picked().Label
@@ -74,11 +75,35 @@ func (s *Service) Spin(ctx context.Context, slug string, viewer *auth.User, step
 	return res, err
 }
 
+func (s *Service) AcknowledgeSpin(ctx context.Context, slug string, viewer *auth.User, spinID int64) (api.PlayerView, error) {
+	return s.act(ctx, slug, viewer, func(ss *session, me game.PlayerID) error {
+		if err := s.eng.AcknowledgeSpin(ss.st, me, spinID); err != nil {
+			return err
+		}
+		ss.dirty = true
+		return nil
+	})
+}
+
+func (s *Service) WatchMovie(ctx context.Context, slug string, viewer *auth.User, stepID int64, req api.WatchMovieRequest) (api.PlayerView, error) {
+	review, err := cleanReview(req.Review)
+	if err != nil {
+		return api.PlayerView{}, err
+	}
+	return s.act(ctx, slug, viewer, func(ss *session, me game.PlayerID) error {
+		if err := s.eng.WatchMovie(ss.st, me, stepID, req.Rating, review); err != nil {
+			return err
+		}
+		ss.dirty = true
+		return nil
+	})
+}
+
 // Choose completes a choice step (a participant or a game).
 func (s *Service) Choose(ctx context.Context, slug string, viewer *auth.User, stepID, choice int64) (api.PlayerView, error) {
 	return s.act(ctx, slug, viewer, func(ss *session, me game.PlayerID) error {
 		t := ss.st.CurrentTurn(me)
-		cur := t.CurrentStep()
+		cur := s.eng.CurrentStep(ss.st, t)
 		if err := s.eng.Choose(ss.st, me, stepID, choice); err != nil {
 			return err
 		}
@@ -89,6 +114,12 @@ func (s *Service) Choose(ctx context.Context, slug string, viewer *auth.User, st
 			ss.log("choose", "%s выбирает участника: %s", ss.name(me), ss.name(game.PlayerID(choice))).forPlayer(me, game.OutcomeNone)
 		case game.StepChooseGame:
 			ss.log("choose", "%s выбирает игру: %s", ss.name(me), s.gameTitle(ss, choice)).forPlayer(me, game.OutcomeNone)
+		case game.StepChooseDeal:
+			message := "%s отказывается от «Сделки с пиксельным дьяволом»"
+			if choice == game.DealApply {
+				message = "%s применяет «Сделку с пиксельным дьяволом»"
+			}
+			ss.log("choose", message, ss.name(me)).forPlayer(me, game.OutcomeNone)
 		}
 		return nil
 	})
@@ -96,6 +127,9 @@ func (s *Service) Choose(ctx context.Context, slug string, viewer *auth.User, st
 
 // Finish records the outcome of the viewer's current game.
 func (s *Service) Finish(ctx context.Context, slug string, viewer *auth.User, stepID int64, req api.FinishRequest) (api.PlayerView, error) {
+	if outcome := game.Outcome(req.Outcome); req.Rating == nil && (outcome == game.OutcomeCompleted || outcome == game.OutcomeDropped) {
+		return api.PlayerView{}, &events.InvalidError{Msg: "поставьте игре оценку от 1 до 10"}
+	}
 	if req.Rating != nil && (*req.Rating < 1 || *req.Rating > 10 || game.Outcome(req.Outcome) == game.OutcomeTech) {
 		return api.PlayerView{}, &events.InvalidError{Msg: "оценка — от 1 до 10, без оценки для тех. дропа"}
 	}
@@ -313,8 +347,11 @@ func (s *Service) FinishEvent(ctx context.Context, slug string, viewer *auth.Use
 			return err
 		}
 		fz := &frozenDoc{Leaderboard: s.leaderboard(ss), Players: map[int64]api.PlayerView{}}
+		// The frozen views will be public, even though a judge initiated the action.
+		public := *ss
+		public.viewer, public.member = nil, db.EventMember{}
 		for _, p := range ss.st.Players {
-			v := s.playerView(ss, p.ID)
+			v := s.playerView(&public, p.ID)
 			v.CanAct = false
 			if v.Turn != nil {
 				v.Turn.Waiting = "Ивент завершён"
@@ -519,12 +556,14 @@ const maxExportActivity = 1_000_000
 
 var stepNames = map[game.StepKind]string{
 	game.StepSpinItems:    "колесо предметов",
-	game.StepSpinDrop:     "колесо дроп-дебаффов",
+	game.StepSpinDrop:     "колесо дебаффов",
 	game.StepChoosePlayer: "выбор участника",
 	game.StepSpinGame:     "колесо игр",
 	game.StepChooseItem:   "выбор предмета",
 	game.StepChooseGame:   "выбор игры",
 	game.StepSpinMovie:    "киноколесо",
+	game.StepChooseDeal:   "решение по Сделке",
+	game.StepWatchMovie:   "просмотр фильма",
 	game.StepPlay:         "итог игры",
 }
 

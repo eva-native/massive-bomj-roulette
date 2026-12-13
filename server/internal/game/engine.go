@@ -124,7 +124,13 @@ func (e *Engine) Blocked(s *State, itemID int64) bool {
 			group = append(group, other)
 		}
 	}
-	return r.blocked(it, group)
+	if r.blocked(it, group) {
+		return true
+	}
+	if t := s.CurrentTurn(it.Player); t != nil && slices.Contains(r.turnItems(t), it) && r.isGamePoolItem(it) {
+		return r.gamePoolItem(t) != it
+	}
+	return false
 }
 
 func (r *run) newTurn(p PlayerID, reason TurnReason, spins int) *Turn {
@@ -152,14 +158,17 @@ func (r *run) newTurn(p PlayerID, reason TurnReason, spins int) *Turn {
 
 // currentStep checks that stepID is the actor's current step.
 func (r *run) currentStep(actor PlayerID, stepID int64) (*Turn, *Step, error) {
-	if r.s.Player(actor) == nil {
+	if !r.s.IsParticipant(actor) {
 		return nil, nil, ErrUnknownPlayer
 	}
 	t := r.s.CurrentTurn(actor)
 	if t == nil {
 		return nil, nil, ErrNotYourTurn
 	}
-	st := t.CurrentStep()
+	if r.e.PendingReceipt(r.s, t) != nil {
+		return nil, nil, fmt.Errorf("%w: сначала подтвердите получение предмета", ErrWrongStep)
+	}
+	st := r.nextStep(t)
 	if st == nil || st.ID != stepID {
 		return nil, nil, ErrWrongStep
 	}
@@ -201,7 +210,7 @@ func (r *run) wheelFor(t *Turn, st *Step) (WheelKind, []Sector, error) {
 	case StepSpinItems:
 		wheel, sectors = WheelItems, r.itemChoices(t, WheelItems)
 	case StepSpinDrop:
-		wheel, sectors = WheelDrops, r.itemWheel(t.Player, KindDrop)
+		wheel, sectors = WheelDrops, r.itemChoices(t, WheelDrops)
 	case StepSpinGame:
 		wheel = WheelGames
 		sectors, err = r.gameWheel(t)
@@ -287,17 +296,19 @@ func (r *run) recordSpin(t *Turn, st *Step, wheel WheelKind, sectors []Sector, i
 }
 
 // itemWheel lists enabled items of the given kinds with the event's weights.
-func (r *run) itemWheel(p PlayerID, kinds ...Kind) []Sector {
+func (r *run) itemWheel(t *Turn, kinds ...Kind) []Sector {
 	var out []Sector
+	first := r.firstGamePoolItem(r.turnItems(t), false)
+	private := first != nil && len(r.def(first).SpecialGames) > 0
 	for _, d := range r.e.cat.All() {
-		if d.Retired || !slices.Contains(kinds, d.Kind) || r.s.Settings.Disabled[d.ID] {
+		if d.Retired || !slices.Contains(kinds, d.Kind) || r.s.Settings.Disabled[d.ID] || private && d.BorrowsGamePool {
 			continue
 		}
 		w := d.Weight
 		if v, ok := r.s.Settings.Weights[d.ID]; ok {
 			w = v
 		}
-		if w <= 0 || (d.OncePerPlayer && r.hadItem(p, d.ID)) {
+		if w <= 0 || (d.OncePerPlayer && r.hadItem(t.Player, d.ID)) {
 			continue
 		}
 		out = append(out, Sector{DefID: d.ID, Label: d.Name, Weight: w})
@@ -391,14 +402,31 @@ func (r *run) gameWheel(t *Turn) ([]Sector, error) {
 }
 
 func (r *run) privatePool(t *Turn) string {
-	active := r.activeTurnItems(t)
-	// Catalog order gives «Преисподняя» priority over «Чистилище».
-	for _, def := range r.e.cat.All() {
-		if len(def.SpecialGames) > 0 && slices.ContainsFunc(active, func(it *Item) bool { return it.DefID == def.ID }) {
-			return def.SpecialGames[0].Key
+	if it := r.gamePoolItem(t); it != nil {
+		if pools := r.def(it).SpecialGames; len(pools) > 0 {
+			return pools[0].Key
 		}
 	}
 	return ""
+}
+
+func (r *run) isGamePoolItem(it *Item) bool {
+	d := r.def(it)
+	return d.BorrowsGamePool || len(d.SpecialGames) > 0
+}
+
+func (r *run) gamePoolItem(t *Turn) *Item {
+	return r.firstGamePoolItem(r.turnItems(t), true)
+}
+
+func (r *run) firstGamePoolItem(group []*Item, activeOnly bool) *Item {
+	var first *Item
+	for _, it := range group {
+		if r.isGamePoolItem(it) && (first == nil || it.Seq < first.Seq) && (!activeOnly || !r.blocked(it, group)) {
+			first = it
+		}
+	}
+	return first
 }
 
 func (e *Engine) HasPrivateGamePool(s *State, t *Turn) bool {
@@ -467,7 +495,7 @@ func (r *run) rollItem(t *Turn, st *Step, sp *Spin) *Item {
 		if other == it || other.Player != it.Player || other.Seq > it.Seq || !r.listening(other, t) {
 			continue
 		}
-		if h, ok := r.def(other).Impl.(ItemRolledListener); ok {
+		if h, ok := r.def(other).Impl.(ItemRolledListener); ok && !r.blocked(other, r.turnItems(t)) {
 			h.OnItemRolled(r.ctx(other, t), &RolledItem{r: r, item: it, turn: t}, r.self(other, it.ID))
 		}
 	}
@@ -526,7 +554,10 @@ func (r *run) turnItems(t *Turn) []*Item {
 // activeTurnItems are turnItems without blocked ones.
 func (r *run) activeTurnItems(t *Turn) []*Item {
 	group := r.turnItems(t)
-	return slices.DeleteFunc(slices.Clone(group), func(it *Item) bool { return r.blocked(it, group) })
+	first := r.gamePoolItem(t)
+	return slices.DeleteFunc(slices.Clone(group), func(it *Item) bool {
+		return r.blocked(it, group) || r.isGamePoolItem(it) && it != first
+	})
 }
 
 // blocked reports whether another item of the group blocks it. Items that
@@ -565,7 +596,7 @@ func (r *run) afterGameSpin(t *Turn, st *Step) {
 
 // maybeFinalizeGame creates the playthrough once no more game steps follow.
 func (r *run) maybeFinalizeGame(t *Turn, st *Step) {
-	if next := t.CurrentStep(); next != nil && (next.Kind == StepSpinGame || next.Kind == StepChooseGame) {
+	if next := r.nextStep(t); next != nil && (next.Kind == StepSpinGame || next.Kind == StepChooseGame) {
 		return
 	}
 	pt := &Playthrough{ID: r.s.id(), Seq: r.s.seq(), Player: t.Player, Game: t.Game, TurnID: t.ID}
@@ -634,6 +665,17 @@ func (e *Engine) GameChoiceOptions(s *State, t *Turn, st *Step) []int64 {
 	if e.StepKind(s, t, st) != StepChooseGame {
 		return nil
 	}
+	r := e.on(s)
+	// A forced «Колесо удачи» can prepare this choice before «Чужая игра»
+	// asks for the pool owner. Its choices must come from the selected pool.
+	if it := r.gamePoolItem(t); it != nil && r.def(it).BorrowsGamePool && st.CreatedBy == 0 && len(st.GameFilters) == 0 {
+		sectors, _ := r.gameWheel(t)
+		options := make([]int64, 0, len(sectors))
+		for _, sector := range sectors {
+			options = append(options, sector.ID)
+		}
+		return options
+	}
 	options := make([]int64, 0, len(st.Options))
 	for _, id := range st.Options {
 		if s.Game(id) != nil {
@@ -650,7 +692,6 @@ func (e *Engine) GameChoiceOptions(s *State, t *Turn, st *Step) []int64 {
 			return options
 		}
 	}
-	r := e.on(s)
 	sectors, err := r.gameWheel(t)
 	if err != nil || len(sectors) > 0 && sectors[0].Private {
 		return options
@@ -744,7 +785,7 @@ func (e *Engine) Choose(s *State, actor PlayerID, stepID, choice int64) error {
 		}
 		return ErrNotAllowed
 	case StepChoosePlayer:
-		if PlayerID(choice) == actor || s.Player(PlayerID(choice)) == nil {
+		if PlayerID(choice) == actor || !s.IsParticipant(PlayerID(choice)) {
 			return fmt.Errorf("%w: выберите другого участника", ErrBadInput)
 		}
 		st.Result = choice
@@ -763,6 +804,8 @@ func (e *Engine) Choose(s *State, actor PlayerID, stepID, choice int64) error {
 		t.Game = choice
 		r.finishStep(st)
 		r.maybeFinalizeGame(t, st)
+	case StepChooseDeal:
+		return r.chooseDeal(t, st, choice)
 	default:
 		return fmt.Errorf("%w: шаг %s — не выбор", ErrWrongStep, st.Kind)
 	}
@@ -867,11 +910,13 @@ func (e *Engine) SnapshotEffects(s *State, pt *Playthrough) []ReportEffect {
 			group = append(group, it)
 		}
 	}
+	first := r.firstGamePoolItem(group, true)
 	out := make([]ReportEffect, 0, len(group))
 	for _, it := range group {
 		d := r.def(it)
 		out = append(out, ReportEffect{
-			ItemID: it.ID, DefID: it.DefID, Name: d.Name, Kind: d.Kind, Concept: d.Concept, Blocked: r.blocked(it, group),
+			ItemID: it.ID, DefID: it.DefID, Name: d.Name, Kind: d.Kind, Concept: d.Concept,
+			Blocked: r.blocked(it, group) || r.isGamePoolItem(it) && it != first,
 		})
 	}
 	return out
@@ -907,7 +952,7 @@ func (e *Engine) ConfirmItem(s *State, actor PlayerID, itemID int64, accept bool
 	if it == nil || it.Placement == PlaceVoided {
 		return fmt.Errorf("%w: предмет не найден", ErrNotAllowed)
 	}
-	if accept && !PlayerFieldsFilled(r.def(it), it) {
+	if accept && (!PlayerFieldsFilled(r.def(it), it) || it.MovieReport != nil && !it.Submitted) {
 		return fmt.Errorf("%w: игрок ещё не заполнил результат", ErrBadInput)
 	}
 	it.Confirmed, it.Rejected = accept, !accept
@@ -942,6 +987,12 @@ func (e *Engine) SetInput(s *State, actor PlayerID, itemID int64, values map[str
 		return fmt.Errorf("%w: предмет не найден", ErrNotAllowed)
 	}
 	d := r.def(it)
+	if !judge && (!s.IsParticipant(actor) || e.PendingReceipt(s, s.CurrentTurn(actor)) != nil) {
+		return ErrNotAllowed
+	}
+	if MovieReportStep(s, it) != nil {
+		return fmt.Errorf("%w: отправьте отзыв о фильме через шаг «Просмотр фильма»", ErrNotAllowed)
+	}
 	if !judge && d.NeedsConfirm && (it.Confirmed || it.Submitted) {
 		return fmt.Errorf("%w: уже отправлено судье, ждите решения", ErrNotAllowed)
 	}
@@ -1027,7 +1078,7 @@ func blankInput(v any) bool {
 
 func (r *run) checkField(f *Field, v any, owner PlayerID) (any, error) {
 	bad := func(why string) error { return fmt.Errorf("%w: «%s» %s", ErrBadInput, f.Label, why) }
-	isPlayer := func(id int) bool { return r.s.Player(PlayerID(id)) != nil }
+	isPlayer := func(id int) bool { return r.s.IsParticipant(PlayerID(id)) }
 	switch f.Type {
 	case FieldBool:
 		if b, ok := v.(bool); ok {
@@ -1087,7 +1138,10 @@ func (r *run) checkUse(actor PlayerID, itemID int64) (*Item, *Def, *Turn, error)
 	}
 	d := r.def(it)
 	t := r.s.CurrentTurn(actor)
-	cur := t.CurrentStep()
+	cur := r.nextStep(t)
+	if t == nil || r.e.PendingReceipt(r.s, t) != nil {
+		return nil, nil, nil, ErrNotAllowed
+	}
 
 	if d.Kind == KindBonus {
 		if it.Placement != PlacePocket {

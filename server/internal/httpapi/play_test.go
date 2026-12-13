@@ -19,6 +19,17 @@ func (firstPicker) Pick(game.WheelKind, []game.Sector) (int, error) { return 0, 
 
 var testPicker game.Picker = firstPicker{}
 
+func spinAndReceive(c *client, event string, stepID int64) api.PlayerView {
+	var res api.SpinResult
+	c.do("POST", event+"/steps/"+itoa(stepID)+"/spin", nil, http.StatusOK, &res)
+	if receipt := res.View.Turn.Receipt; receipt != nil {
+		var view api.PlayerView
+		c.do("POST", event+"/spins/"+itoa(receipt.SpinID)+"/acknowledge", nil, http.StatusOK, &view)
+		return view
+	}
+	return res.View
+}
+
 func TestPlayAPIAndStream(t *testing.T) {
 	srv, _ := newTestServer(t)
 	judge := newClient(t, srv.URL, "Alice") // admin → creates the event and judges it
@@ -72,6 +83,24 @@ func TestPlayAPIAndStream(t *testing.T) {
 	}
 	// Spinning the same step again is a conflict.
 	bob.do("POST", "/api/events/lbr/steps/"+itoa(v.Turn.Current.ID)+"/spin", nil, http.StatusConflict, nil)
+	receipt := res.View.Turn.Receipt
+	if receipt == nil || res.View.Turn.Wheel != nil || res.View.Turn.Current != nil {
+		t.Fatalf("receipt must hide the next wheel: %+v", res.View.Turn)
+	}
+	bob.do("POST", "/api/events/lbr/steps/"+itoa(res.View.Turn.Steps[1].ID)+"/spin", nil, http.StatusConflict, nil)
+	var reloaded api.PlayerView
+	bob.do("GET", "/api/events/lbr/players/"+itoa(bobID), nil, http.StatusOK, &reloaded)
+	if reloaded.Turn.Receipt == nil || reloaded.Turn.Receipt.SpinID != receipt.SpinID {
+		t.Fatalf("lost receipt on reload: %+v", reloaded.Turn)
+	}
+	ack := "/api/events/lbr/spins/" + itoa(receipt.SpinID) + "/acknowledge"
+	judge.do("POST", ack, nil, http.StatusForbidden, nil)
+	var acknowledged api.PlayerView
+	bob.do("POST", ack, nil, http.StatusOK, &acknowledged)
+	bob.do("POST", ack, nil, http.StatusOK, nil)
+	if acknowledged.Turn.Receipt != nil || acknowledged.Turn.Wheel == nil {
+		t.Fatalf("acknowledging must reveal the next wheel: %+v", acknowledged.Turn)
+	}
 
 	waitFor(t, lines, "event: change")
 
@@ -125,12 +154,12 @@ func TestGameRejectionReasonAPI(t *testing.T) {
 	var v api.PlayerView
 	bob.do("GET", path, nil, http.StatusOK, &v)
 	for v.Turn.Current.Kind != "play" {
-		var res api.SpinResult
-		bob.do("POST", "/api/events/lbr/steps/"+itoa(v.Turn.Current.ID)+"/spin", nil, http.StatusOK, &res)
-		v = res.View
+		v = spinAndReceive(bob, "/api/events/lbr", v.Turn.Current.ID)
 	}
 	stepPath := "/api/events/lbr/steps/" + itoa(v.Turn.Current.ID) + "/finish"
 	req := api.FinishRequest{Outcome: "completed", Hours: 8, Review: "Обзор"}
+	bob.do("POST", stepPath, req, http.StatusBadRequest, nil)
+	req.Rating = new(8)
 	bob.do("POST", stepPath, req, http.StatusOK, &v)
 	confirmPath := "/api/events/lbr/playthroughs/" + itoa(v.Turn.Playthrough.ID) + "/confirm"
 	bob.do("POST", confirmPath, api.ConfirmRequest{Reason: "Причина"}, http.StatusForbidden, nil)
@@ -168,11 +197,9 @@ func TestEditReviewAPI(t *testing.T) {
 	var v api.PlayerView
 	bob.do("GET", path, nil, http.StatusOK, &v)
 	for v.Turn.Current.Kind != "play" {
-		var res api.SpinResult
-		bob.do("POST", "/api/events/lbr/steps/"+itoa(v.Turn.Current.ID)+"/spin", nil, http.StatusOK, &res)
-		v = res.View
+		v = spinAndReceive(bob, "/api/events/lbr", v.Turn.Current.ID)
 	}
-	bob.do("POST", "/api/events/lbr/steps/"+itoa(v.Turn.Current.ID)+"/finish", api.FinishRequest{Outcome: "completed", Hours: 8, Review: "Обзор"}, http.StatusOK, &v)
+	bob.do("POST", "/api/events/lbr/steps/"+itoa(v.Turn.Current.ID)+"/finish", api.FinishRequest{Outcome: "completed", Hours: 8, Review: "Обзор", Rating: new(8)}, http.StatusOK, &v)
 	ptPath := "/api/events/lbr/playthroughs/" + itoa(v.Turn.Playthrough.ID)
 	judge.do("POST", ptPath+"/confirm", api.ConfirmRequest{Accept: true}, http.StatusNoContent, nil)
 	req := api.EditReviewRequest{Review: "Исправлено"}

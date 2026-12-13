@@ -18,7 +18,7 @@ func TestBabina(t *testing.T) {
 
 	spinItems(sc, a, "babina", "ne_shturm", "ne_shturm")
 	sc.spin(a, "G1")
-	sc.expectSteps(a, game.StepSpinMovie, game.StepPlay) // the movie wheel comes after the game
+	sc.expectSteps(a, game.StepSpinMovie, game.StepWatchMovie, game.StepPlay)
 	sc.spin(a, "Шрек")
 	sc.roundTrip()
 
@@ -28,12 +28,12 @@ func TestBabina(t *testing.T) {
 		t.Fatalf("babina state = %s, want movie %d", bab.State, m1.ID)
 	}
 
-	// Only the owner (or a judge) may tick «Посмотрено».
+	// Only the owner may submit a valid movie report; the old checkbox can't bypass it.
 	expectErr(t, sc.e.SetInput(sc.s, b, bab.ID, map[string]any{"watched": true}), game.ErrNotAllowed)
-	expectErr(t, sc.e.SetInput(sc.s, a, bab.ID, map[string]any{"watched": "yes"}), game.ErrBadInput)
-	if err := sc.e.SetInput(sc.s, a, bab.ID, map[string]any{"watched": true}); err != nil {
-		t.Fatal(err)
-	}
+	expectErr(t, sc.e.SetInput(sc.s, a, bab.ID, map[string]any{"watched": true}), game.ErrNotAllowed)
+	expectErr(t, sc.e.WatchMovie(sc.s, a, sc.step(a).ID, 0, "Отзыв"), game.ErrBadInput)
+	expectErr(t, sc.e.WatchMovie(sc.s, a, sc.step(a).ID, 8, "  "), game.ErrBadInput)
+	sc.watch(a, 8, "Отзыв")
 
 	sc.play(a, game.OutcomeCompleted, 10)
 	sc.expectTotal(a, 17+rec) // +10 waits for the judge
@@ -87,7 +87,7 @@ func TestGeraltTieLetsThePlayerChoose(t *testing.T) {
 	}
 }
 
-func TestJohnnyTieTakesTheSecondGame(t *testing.T) {
+func TestDropWheelIncludesVeteranWithoutReroll(t *testing.T) {
 	sc := newScenario(t)
 	a := sc.player("Алиса")
 	sc.addGame("First", 10, 80, 2015, a)
@@ -105,12 +105,10 @@ func TestJohnnyTieTakesTheSecondGame(t *testing.T) {
 			t.Fatalf("%s is on the drop wheel", id)
 		}
 	}
-	sc.spin(a, "johnny")
+	sc.spin(a, "veteran")
 	sc.spin(a, "Equal 1")
-	sc.spin(a, "Equal 2")
-	if got := sc.currentGame(a); got != "Equal 2" {
-		t.Fatalf("game = %q, want Equal 2", got)
-	}
+	expectErr(t, sc.use(a, "veteran"), game.ErrNotAllowed)
+	sc.expectSteps(a, game.StepPlay)
 }
 
 func TestBorrowGame(t *testing.T) {
@@ -256,7 +254,7 @@ func TestDevilDealRerollsTheGameAndResetsTheWheel(t *testing.T) {
 	sc.spin(a, "New")
 	ptBefore := sc.playthrough(a).ID
 
-	sc.mustUse(a, "devil_deal")
+	sc.choose(a, game.DealApply)
 	sc.expectSteps(a, game.StepSpinGame, game.StepPlay)
 	if sc.s.Playthrough(ptBefore) != nil {
 		t.Fatal("the old playthrough must be gone")
@@ -266,9 +264,7 @@ func TestDevilDealRerollsTheGameAndResetsTheWheel(t *testing.T) {
 	if sc.item(a, "devil_deal").Placement != game.PlaceAttached {
 		t.Fatal("the deal keeps working on the new game")
 	}
-	if err := sc.use(a, "devil_deal"); err == nil {
-		t.Fatal("the deal can be used only once")
-	}
+	sc.expectSteps(a, game.StepPlay) // The same deal does not ask again.
 }
 
 func TestDevilDealRerollsPrivateSpinInsteadOfForcedChoice(t *testing.T) {
@@ -290,7 +286,7 @@ func TestDevilDealRerollsPrivateSpinInsteadOfForcedChoice(t *testing.T) {
 	stepID, spinID, playthroughID := step.ID, step.SpinID, sc.playthrough(a).ID
 	sc.roundTrip()
 
-	sc.mustUse(a, "devil_deal")
+	sc.choose(a, game.DealApply)
 	turn := sc.s.CurrentTurn(a)
 	step = sc.step(a)
 	if step.ID != stepID || step.Kind != game.StepChooseGame || step.SpinID != 0 ||
@@ -400,23 +396,24 @@ func TestLuckyWheelChoosesTheGame(t *testing.T) {
 	}
 }
 
-func TestVeteranRerollsItselfOntoTheSameGame(t *testing.T) {
+func TestDealPrecedesBabinaAndMustBeDecided(t *testing.T) {
 	sc := newScenario(t)
 	a := sc.player("Алиса")
-	sc.addGame("G1", 10, 80, 2015, a) // 17
-
-	spinItems(sc, a, "veteran", "ne_shturm", "ne_shturm")
+	sc.addGame("G1", 10, 80, 2015, a)
+	sc.s.AddMovie(game.Movie{Title: "Шрек"})
+	spinItems(sc, a, "devil_deal", "babina", "ne_shturm")
 	sc.spin(a, "G1")
-	sc.mustUse(a, "veteran")
-	sc.expectSteps(a, game.StepSpinItems, game.StepPlay)
-	sc.spin(a, "opaaa")
-
-	op := sc.item(a, "opaaa")
-	if op.Placement != game.PlaceAttached || !slices.Contains(op.Chain, sc.playthrough(a).ID) {
-		t.Fatalf("the new effect must work on the current game: %+v", op)
+	sc.expectSteps(a, game.StepChooseDeal, game.StepSpinMovie, game.StepWatchMovie, game.StepPlay)
+	expectErr(t, sc.e.FinishGame(sc.s, a, sc.step(a).ID, game.OutcomeCompleted, 10), game.ErrWrongStep)
+	sc.choose(a, game.DealDecline)
+	if _, err := sc.e.UndoLastStep(sc.s, sc.judge, a); err != nil {
+		t.Fatal(err)
 	}
-	sc.play(a, game.OutcomeCompleted, 10)
-	sc.expectTotal(a, 17+rec+4)
+	sc.expectSteps(a, game.StepChooseDeal, game.StepSpinMovie, game.StepWatchMovie, game.StepPlay)
+	sc.choose(a, game.DealDecline)
+	sc.spin(a, "Шрек")
+	sc.watch(a, 10, "Замечательный фильм")
+	sc.expectSteps(a, game.StepPlay)
 }
 
 func TestPutinVoteBurnsAForcedReroll(t *testing.T) {
@@ -449,11 +446,60 @@ func TestPutinVoteForcesLuckyWheel(t *testing.T) {
 	if got := sc.currentGame(a); got != "G2" {
 		t.Fatalf("game = %q, want G2", got)
 	}
-	if err := sc.use(a, "devil_deal"); err == nil || err.Error() != "игра ещё не выпала" {
-		t.Fatalf("the Deal must not rewind an ordinary choice: %v", err)
+	sc.choose(a, game.DealApply)
+	sc.expectSteps(a, game.StepSpinGame, game.StepPlay)
+	sc.spin(a, "G2")
+	sc.expectSteps(a, game.StepPlay)
+}
+
+func TestFirstGamePoolEffectWins(t *testing.T) {
+	for _, tt := range []struct {
+		first, second string
+		want          string
+	}{
+		{"borrow_game", "smuta", "Игра друга"},
+		{"borrow_game", "zemsky_sobor", "Игра друга"},
+		{"zemsky_sobor", "smuta", "Чистилище"},
+		{"smuta", "zemsky_sobor", "Преисподняя"},
+	} {
+		t.Run(tt.first+"_before_"+tt.second, func(t *testing.T) {
+			sc := newScenario(t)
+			a, b := sc.player("Алиса"), sc.player("Боб")
+			sc.addGame("Своя игра", 10, 80, 2015, a)
+			sc.addGame("Игра друга", 10, 80, 2015, b)
+			sc.s.AddGame(game.Game{Title: "Преисподняя", SpecialKey: "smuta"})
+			sc.s.AddGame(game.Game{Title: "Чистилище", SpecialKey: "zemsky_sobor"})
+			sc.spin(a, tt.first)
+			if slices.Contains(sc.wheel(a), "borrow_game") != (tt.first == "borrow_game") {
+				t.Fatal("availability of «Чужая игра» contradicts the first result")
+			}
+			spinItems(sc, a, tt.second, "ne_shturm")
+			if tt.first == "borrow_game" {
+				sc.choose(a, int64(b))
+			} else {
+				sc.expectSteps(a, game.StepSpinGame, game.StepPlay)
+			}
+			sc.expectWheel(a, tt.want)
+		})
 	}
-	if _, err := sc.e.UndoLastStep(sc.s, sc.judge, a); err != nil {
-		t.Fatal(err)
+}
+
+func TestPlotArmorSkipsBorrowChoiceInEitherOrder(t *testing.T) {
+	for _, order := range [][]string{{"borrow_game", "plot_armor"}, {"plot_armor", "borrow_game"}} {
+		t.Run(order[0], func(t *testing.T) {
+			sc := newScenario(t)
+			a := sc.player("Алиса")
+			sc.addGame("Своя игра", 10, 80, 2015, a)
+			spinItems(sc, a, "ne_shturm", order[0], order[1])
+			sc.expectSteps(a, game.StepSpinGame, game.StepPlay)
+			sc.expectWheel(a, "Своя игра")
+			if order[1] == "plot_armor" {
+				if _, err := sc.e.UndoLastStep(sc.s, sc.judge, a); err != nil {
+					t.Fatal(err)
+				}
+				sc.spin(a, "ne_shturm")
+				sc.expectSteps(a, game.StepChoosePlayer, game.StepSpinGame, game.StepPlay)
+			}
+		})
 	}
-	sc.expectSteps(a, game.StepChooseGame, game.StepPlay)
 }

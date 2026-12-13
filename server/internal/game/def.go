@@ -85,6 +85,8 @@ type Def struct {
 	Input         []Field
 	// SpecialGames identifies a judge-managed pool outside the regular wheel.
 	SpecialGames []SpecialGame
+	// BorrowsGamePool competes with private pools for the first pool choice.
+	BorrowsGamePool bool
 	// Params are numbers of the rule an event may change (points, percents).
 	Params []Param
 
@@ -269,7 +271,7 @@ func (c *Catalog) All() []*Def { return c.order }
 // 4: selected item wheels, matching-title rerolls, shared scores and inventory awards.
 // 5: rewinds release alphabet filters and replacement spins honor forced choices.
 // 8: recover empty game choices narrowed by Alphabet.
-const engineRules = 10 // the Deal can rewind a private spin that replaced a game choice
+const engineRules = 11 // first game pool, mandatory item receipt, Deal and movie steps
 
 // Fingerprint identifies this version of the rules: the engine's rules, item
 // texts, flags, fields, parameters and the mechanics' type and settings. It
@@ -281,6 +283,7 @@ func (c *Catalog) Fingerprint() string {
 		EndsOnDrop, Once        bool
 		NeedsConfirm, Proof     bool
 		Retired                 bool
+		BorrowsGamePool         bool
 		Blocks                  []Kind
 		Use                     UseMode
 		Input                   []Field
@@ -293,8 +296,8 @@ func (c *Catalog) Fingerprint() string {
 		all = append(all, entry{
 			ID: d.ID, Name: d.Name, Concept: d.Concept, Kind: string(d.Kind), Weight: d.Weight, Lifetime: d.Lifetime,
 			EndsOnDrop: d.EndsOnDrop, Once: d.OncePerPlayer, NeedsConfirm: d.NeedsConfirm, Proof: d.Proof,
-			Retired: d.Retired,
-			Blocks:  d.Blocks, Use: d.Use, Input: d.Input, Params: d.Params, Special: d.SpecialGames,
+			Retired: d.Retired, BorrowsGamePool: d.BorrowsGamePool,
+			Blocks: d.Blocks, Use: d.Use, Input: d.Input, Params: d.Params, Special: d.SpecialGames,
 			Impl: fmt.Sprintf("%T %+v", d.Impl, d.Impl),
 		})
 	}

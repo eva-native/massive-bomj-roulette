@@ -1,6 +1,10 @@
 package items
 
-import "github.com/eva-native/massive-bomj-roulette/server/internal/game"
+import (
+	"slices"
+
+	"github.com/eva-native/massive-bomj-roulette/server/internal/game"
+)
 
 // TieRule says what «две крутки» does when both games are equally long.
 type TieRule int
@@ -58,9 +62,9 @@ func (borrowGame) OnStepDone(_ *game.Ctx, step game.Step, self *game.Self) {
 	}
 }
 
-func (borrowGame) ShapeGameWheel(_ *game.Ctx, w *game.GameWheel, self *game.Self) {
+func (borrowGame) ShapeGameWheel(c *game.Ctx, w *game.GameWheel, self *game.Self) {
 	var st borrowState
-	if self.LoadState(&st) && st.Friend != 0 {
+	if self.LoadState(&st) && st.Friend != 0 && slices.ContainsFunc(c.Players(), func(p game.Player) bool { return st.Friend == p.ID }) {
 		w.OnlyAddedBy(st.Friend)
 	}
 }
@@ -70,18 +74,22 @@ func (borrowGame) ShapeGameWheel(_ *game.Ctx, w *game.GameWheel, self *game.Self
 type deal struct{}
 
 type dealState struct {
-	Used bool `json:"used"`
+	Used     bool `json:"used"`
+	Declined bool `json:"declined,omitempty"`
 }
 
-func (deal) CanUse(c *game.Ctx, self *game.Self) error {
+func (deal) OnAttach(_ *game.Ctx, t *game.TurnOps, self *game.Self) {
 	var st dealState
-	if self.LoadState(&st) && st.Used {
-		return errAlreadyUsed
+	if self.LoadState(&st) && (st.Used || st.Declined) {
+		return
 	}
-	if len(c.GameSpins()) == 0 {
-		return errNoGameYet
+	t.AddStep(game.StepChooseDeal)
+}
+
+func (deal) OnStepDone(_ *game.Ctx, step game.Step, self *game.Self) {
+	if step.Kind == game.StepChooseDeal && step.Result == game.DealDecline {
+		self.SetState(dealState{Declined: true})
 	}
-	return nil
 }
 
 func (deal) OnUse(_ *game.Ctx, u *game.UseOps, self *game.Self) error {

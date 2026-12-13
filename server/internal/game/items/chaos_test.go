@@ -153,7 +153,7 @@ func act(t *testing.T, e *game.Engine, s *game.State, rnd *rand.Rand, p, judge g
 	}
 
 	t0 := s.CurrentTurn(p)
-	st := t0.CurrentStep()
+	st := e.CurrentStep(s, t0)
 	if st == nil {
 		return // waiting for the judge
 	}
@@ -172,7 +172,17 @@ func act(t *testing.T, e *game.Engine, s *game.State, rnd *rand.Rand, p, judge g
 	case game.StepChooseItem:
 		ok(e.Choose(s, p, st.ID, int64(1+rnd.IntN(len(st.ItemChoices)))))
 	case game.StepChooseGame:
-		ok(e.Choose(s, p, st.ID, st.Options[rnd.IntN(len(st.Options))]))
+		options := e.GameChoiceOptions(s, t0, st)
+		if len(options) > 0 {
+			ok(e.Choose(s, p, st.ID, options[rnd.IntN(len(options))]))
+		} else if e.StepKind(s, t0, st) == game.StepSpinGame {
+			_, err := e.Spin(s, p, st.ID)
+			ok(err)
+		}
+	case game.StepChooseDeal:
+		ok(e.Choose(s, p, st.ID, int64(1+rnd.IntN(2))))
+	case game.StepWatchMovie:
+		ok(e.WatchMovie(s, p, st.ID, 8, "Отзыв о фильме"))
 	case game.StepPlay:
 		if rnd.IntN(3) == 0 {
 			ok(e.FinishGame(s, p, st.ID, game.OutcomeDropped, float64(rnd.IntN(10))))

@@ -73,6 +73,71 @@ async function joinAs(backend: ReturnType<typeof setup>, me: Me) {
   backend.setMe(me)
 }
 
+describe('new turn steps', () => {
+  it('shows a saved item receipt in place of the next wheel', async () => {
+    const backend = setup(alice)
+    await joinAs(backend, alice)
+    const sector = { label: 'Зарплата', weight: 1, defId: 'opaaa', kind: 'effect' }
+    const steps = [step(11, 'spin_items', { done: true, result: sector.label }), step(12, 'spin_items')]
+    let current = view(turn(steps, {
+      current: null,
+      receipt: { spinId: 55, item: sector, concept: 'Получи плюс 4 очка.' },
+    }), { canAct: false })
+    backend.on('GET', /\/players\/2$/, () => current)
+    backend.on('POST', /\/spins\/55\/acknowledge$/, () => (current = view(turn(steps, {
+      wheel: { kind: 'items', sectors: [sector] },
+    }))))
+    vi.stubGlobal('fetch', backend.fetch)
+    const user = userEvent.setup()
+    renderApp('/e/lbr/play')
+    const receipt = await screen.findByRole('region', { name: 'Подтверждение получения' })
+    expect(within(receipt).getByText('Зарплата')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Крутить колесо' })).not.toBeInTheDocument()
+    await user.click(within(receipt).getByRole('button', { name: 'Получено' }))
+    expect(await screen.findByRole('button', { name: 'Крутить колесо' })).toBeEnabled()
+    expect(screen.queryByRole('region', { name: 'Подтверждение получения' })).not.toBeInTheDocument()
+  })
+
+  it('requires a decision on the Deal and a movie review before gameplay', async () => {
+    const backend = setup(alice)
+    await joinAs(backend, alice)
+    const playthrough = {
+      id: 70, gameId: 5, game: 'Portal', hltbHours: 3, basePoints: 8, coverUrl: '', outcome: '', hours: 0,
+      rating: null, effects: null, review: '', confirmed: false, points: 0, timerMs: 0,
+    }
+    const deal = step(13, 'choose_deal', {
+      addedBy: 'Сделка с пиксельным дьяволом',
+      options: [{ id: 1, label: 'Применить' }, { id: 2, label: 'Отказаться' }],
+    })
+    const watch = step(14, 'watch_movie', { movie: { id: 2, title: 'Шрек', year: 2001, rating: 8.2, addedBy: 2, addedByName: 'Алиса' } })
+    const play = step(15, 'play')
+    let current = view(turn([deal, watch, play], { playthrough }))
+    backend.on('GET', /\/players\/2$/, () => current)
+    backend.on('POST', /\/steps\/13\/choose$/, () => (current = view(turn([{ ...deal, done: true }, watch, play], { playthrough }))))
+    backend.on('POST', /\/steps\/14\/watch$/, () => (current = view(turn([{ ...deal, done: true }, { ...watch, done: true }, play], { playthrough }))))
+    vi.stubGlobal('fetch', backend.fetch)
+    const user = userEvent.setup()
+    renderApp('/e/lbr/play')
+    expect(await screen.findByText('Portal', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Применить' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Отправить судье' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Отказаться' }))
+
+    const movie = await screen.findByRole('region', { name: 'Просмотр фильма' })
+    expect(within(movie).getByText('Год: 2001')).toBeInTheDocument()
+    expect(within(movie).getByText('Рейтинг: 8.2')).toBeInTheDocument()
+    expect(screen.queryByRole('timer')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /Карман/ })).not.toBeInTheDocument()
+    const submit = within(movie).getByRole('button', { name: 'Просмотрено' })
+    expect(submit).toBeDisabled()
+    await user.click(within(movie).getByRole('button', { name: '9 — Великолепно' }))
+    await user.type(within(movie).getByRole('textbox', { name: 'Отзыв о фильме' }), 'Хороший фильм')
+    await user.click(submit)
+    expect(await screen.findByRole('timer')).toBeInTheDocument()
+    expect(backend.requests.find((r) => r.url.endsWith('/watch'))?.body).toEqual({ rating: 9, review: 'Хороший фильм' })
+  })
+})
+
 describe('editing own reviews', () => {
   const history = (): PlayerView['history'] => [{ id: 70, gameId: 5, game: 'GTA', hltbHours: 30, basePoints: 39, coverUrl: '', outcome: 'completed', hours: 25, rating: null, effects: null, review: 'Первый обзор', confirmed: true, points: 44, timerMs: 0 }]
 
@@ -159,9 +224,10 @@ describe('editing own reviews', () => {
     await act(() => router.navigate('/e/lbr/games'))
     await act(() => router.navigate('/e/lbr/play'))
     expect(await screen.findByRole('textbox', { name: 'Обзор' })).toHaveValue('Сохранённая правка и новый черновик')
+    await user.click(screen.getByRole('button', { name: '9 — Великолепно' }))
     await user.click(screen.getByRole('button', { name: 'Отправить судье' }))
     await screen.findByText('Итог ждёт подтверждения судьи')
-    expect(backend.requests.find((r) => r.url.endsWith('/finish'))?.body).toEqual({ outcome: 'completed', hours: 25, review: 'Сохранённая правка и новый черновик' })
+    expect(backend.requests.find((r) => r.url.endsWith('/finish'))?.body).toEqual({ outcome: 'completed', hours: 25, review: 'Сохранённая правка и новый черновик', rating: 9 })
     // A second rejection can return to the same review used as the first baseline.
     current = view(turn([step(13, 'play')], { playthrough: pt }))
     await act(() => queryClient.invalidateQueries({ queryKey: playKeys.player('lbr', alice.id) }))
@@ -484,7 +550,7 @@ describe('my turn', () => {
     const send = screen.getByRole('button', { name: 'Отправить судье' })
     expect(send).toBeDisabled() // hours are required for a completed game
     // The form says why, and marks what is required.
-    expect(send).toHaveAccessibleDescription('Чтобы отправить: укажите время прохождения · напишите обзор')
+    expect(send).toHaveAccessibleDescription('Чтобы отправить: укажите время прохождения · поставьте оценку игре · напишите обзор')
     expect(screen.getByRole('group', { name: 'Время прохождения' })).toHaveTextContent('обязательно')
     // Only digits can be typed in (issue #3).
     await user.type(screen.getByLabelText('Время прохождения: часы'), 'abc25ч')
@@ -492,13 +558,13 @@ describe('my turn', () => {
     await user.type(screen.getByLabelText('Время прохождения: минуты'), '30')
     expect(screen.queryByLabelText(/Доказательство/)).not.toBeInTheDocument()
     expect(send).toBeDisabled() // a review is required for a completed or dropped game
-    expect(send).toHaveAccessibleDescription('Чтобы отправить: напишите обзор')
+    expect(send).toHaveAccessibleDescription('Чтобы отправить: поставьте оценку игре · напишите обзор')
     const review = screen.getByRole('textbox', { name: 'Обзор' })
     expect(review).toBeRequired()
     const outcome = screen.getByRole('radiogroup', { name: 'Итог' })
     // Each outcome says what it leads to before it is chosen.
     // With the points the server scored for each (the engine on a copy of the event, items included).
-    expect(within(outcome).getByRole('radio', { name: 'Дропнул' })).toHaveAccessibleDescription(/^−19 очков .+ от 1 до 3 круток дроп-дебаффов/)
+    expect(within(outcome).getByRole('radio', { name: 'Дропнул' })).toHaveAccessibleDescription(/^−19 очков .+ от 1 до 3 круток дебаффов/)
     expect(within(outcome).getByRole('radio', { name: 'Прошёл' })).toHaveAccessibleDescription(/^\+44 очка при прохождении за HLTB База, скорость, возможный рекорд/)
     expect(within(outcome).getByRole('radio', { name: 'Тех. дроп' })).toHaveAccessibleDescription(/^0 очков /)
     await user.click(within(outcome).getByRole('radio', { name: 'Тех. дроп' }))
@@ -609,8 +675,9 @@ describe('my turn', () => {
     await user.click(await screen.findByRole('radio', { name: 'Дропнул' }))
     await user.type(screen.getByLabelText('Время прохождения: часы'), '10')
     await user.type(screen.getByRole('textbox', { name: 'Обзор' }), 'Не моё')
+    await user.click(screen.getByRole('button', { name: '9 — Великолепно' }))
     await user.click(screen.getByRole('button', { name: 'Отправить судье' }))
-    expect(ask).toHaveBeenCalledWith('Дроп: −19 очков. После подтверждения судьёй — 2 крутки дроп-дебаффов. Отправить итог?')
+    expect(ask).toHaveBeenCalledWith('Дроп: −19 очков. После подтверждения судьёй — 2 крутки дебаффов. Отправить итог?')
     expect(backend.requests.some((r) => r.url.endsWith('/finish'))).toBe(false) // declined: nothing sent
 
     ask.mockReturnValue(true)
@@ -1008,13 +1075,13 @@ describe('items on the game', () => {
       'Эффекты',
       'А вы помните денди?',
       'Зарплата',
-      'Дроп-дебаффы',
+      'Дебаффы',
       'Очень страшная игра',
     ])
     const waiting = screen.getByRole('heading', { name: 'А вы помните денди?' }).closest('article')!
     expect(within(waiting).getByText('Нужно действие')).toBeInTheDocument()
     expect(screen.getAllByText('Нужно действие')).toHaveLength(1)
-    expect(screen.getByText('дроп-дебафф')).toHaveClass('log-danger')
+    expect(screen.getByText('дебафф')).toHaveClass('log-danger')
   })
 })
 

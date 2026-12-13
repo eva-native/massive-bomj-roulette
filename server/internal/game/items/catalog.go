@@ -48,12 +48,11 @@ func Defs() []*game.Def {
 			Impl(noStepBack{})),
 
 		// --- effects: game choice ---
-		def("borrow_game", Impl(borrowGame{})),
+		def("borrow_game", Impl(borrowGame{}), func(d *game.Def) { d.BorrowsGamePool = true }),
 		def("geralt", Impl(doubleGameSpin{tie: TieChoose})),
 		def("smuta", OncePerPlayer(), Special("smuta", "Преисподняя")),
 		def("zemsky_sobor", OncePerPlayer(), Special("zemsky_sobor", "Чистилище")),
-		def("devil_deal", Use(game.UseOffer), Impl(deal{})),
-		def("veteran", Use(game.UseOffer), Impl(veteran{})),
+		def("devil_deal", Impl(deal{})),
 
 		// --- effects: protection and statuses ---
 		Blocker("plot_armor", game.KindEffect, game.KindDrop),
@@ -90,17 +89,15 @@ func Defs() []*game.Def {
 		)),
 
 		// --- drop debuffs ---
-		def("johnny", Impl(doubleGameSpin{tie: TieSecond})),
+		Text("veteran"),
 		Blocker("self_sufficient", game.KindBonus),
 		Text("immigrant"),
 		Text("scary"),
 		Text("anthem", retired),
-		Text("not_casual"),
 		Text("vlad"),
 		Text("shutdown"),
 		Text("one_punch", retired),
 		Text("ost"),
-		Text("papich"),
 		Text("retro_vibe"),
 		Text("outcast"),
 		Text("kiosk_charged"),
@@ -130,7 +127,16 @@ func Defs() []*game.Def {
 
 func retired(d *game.Def) { d.Retired = true }
 
-// NewCatalog builds the catalog of all items.
+// NewCatalog keeps old definitions addressable by saved turns and out of the
+// playable catalogue. Their names are still needed by historical records.
 func NewCatalog() (*game.Catalog, error) {
-	return game.NewCatalog(Defs()...)
+	return game.NewCatalog(append(Defs(),
+		&game.Def{ID: "johnny", Name: "ДЖОННИ ДВЕ КРУТКИ", Kind: game.KindDrop, Retired: true,
+			Concept: "Прокрути колесо игр ещё раз. Из двух выпавших игр выбери самую долгую. Если у них одинаковые часы HLTB, играй во вторую.",
+			Impl:    doubleGameSpin{tie: TieSecond}},
+		&game.Def{ID: "not_casual", Name: "Я НЕ СРАННЫЙ КАЗУААААААААААААААААААААААААААЛ!", Kind: game.KindDrop, Retired: true,
+			Concept: "Пройди игру на повышенной сложности. В отличие от эффекта «Закаленный ветеран», реролла нет."},
+		&game.Def{ID: "papich", Name: "Играй как Папич", Kind: game.KindDrop, Retired: true,
+			Concept: "Если в игре стандартное передвижение на WASD, переключи управление на стрелочки."},
+	)...)
 }
