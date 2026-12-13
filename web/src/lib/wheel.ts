@@ -12,7 +12,7 @@ export function wheelSeconds(settings: EventSettings | undefined, kind: string):
 /** The name of each kind of wheel (`WheelView.kind`). */
 export const wheelNames: Record<string, string> = {
   items: 'Колесо предметов',
-  drops: 'Колесо дроп-дебаффов',
+  drops: 'Колесо дебаффов',
   games: 'Колесо игр',
   movies: 'Киноколесо',
 }

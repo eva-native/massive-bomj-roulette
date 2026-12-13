@@ -313,7 +313,7 @@ func (s *Service) addFormerPlayers(ctx context.Context, ss *session) error {
 			ref = api.PlayerRef{ID: u.ID, Name: u.Name, AvatarURL: u.AvatarURL}
 			ss.names[id] = ref
 		}
-		ss.st.Players = append(ss.st.Players, &game.Player{ID: id, Name: ref.Name, Judge: ss.members[id].IsJudge})
+		ss.st.Players = append(ss.st.Players, &game.Player{ID: id, Name: ref.Name, Former: true})
 	}
 	return nil
 }

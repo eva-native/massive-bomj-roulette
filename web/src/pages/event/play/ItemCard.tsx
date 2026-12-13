@@ -8,10 +8,11 @@ import { Badge, ErrorText, Input, Select } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { blankValue, playerPartFilled } from '@/lib/itemState'
 import { useEventContext } from '../context'
+import { MovieReviewBlock } from './MovieStep'
 
 /** The kind's colour, as on the wheel: effects amber, bonuses green, drop debuffs red. */
 const kindTone: Record<string, 'amber' | 'green' | 'red'> = { effect: 'amber', bonus: 'green', drop: 'red' }
-const kindName: Record<string, string> = { effect: 'эффект', bonus: 'бонус', drop: 'дроп-дебафф' }
+const kindName: Record<string, string> = { effect: 'эффект', bonus: 'бонус', drop: 'дебафф' }
 
 /**
  * One item: its rule, state and, if allowed, its input form and use button.
@@ -29,6 +30,8 @@ export function ItemCard({
   hideHint = false,
   waits = false,
   decision,
+  inventory = false,
+  movieEditSlug,
 }: {
   slug: string
   item: ItemView
@@ -44,7 +47,9 @@ export function ItemCard({
   hideHint?: boolean
   /** It waits for the board's player (lib/itemState, worked out by the board once per item). */
   waits?: boolean
-  decision?: (save: () => Promise<void>) => ReactNode
+  decision?: (save?: () => Promise<void>) => ReactNode
+  inventory?: boolean
+  movieEditSlug?: string
 }) {
   const use = useUseItem(slug)
   const { event } = useEventContext()
@@ -58,16 +63,19 @@ export function ItemCard({
     // A blocked item keeps its text readable (its rule still matters): a dashed border and the badge mark it, not transparency.
     // One waiting for the player gets the accent border, so it is found without reading every card.
     <article onPointerEnter={(e) => { if (compact && e.pointerType === 'mouse') setPreview(true) }}
-      onPointerLeave={(e) => { if (!e.currentTarget.matches(':focus-within')) setPreview(false) }}
+      onPointerLeave={(e) => { if (!e.currentTarget.querySelector(':focus-visible')) setPreview(false) }}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(':hover')) setPreview(false) }}
       className={cn(
-        'surface-2 overflow-hidden rounded-md motion-safe:transition-transform',
-        compact && showRule && 'relative z-10 shadow-md motion-safe:scale-[1.02]',
+        'surface-2 rounded-md motion-safe:transition-transform motion-safe:duration-200',
+        inventory ? 'relative' : 'overflow-hidden',
+        compact && showRule && (inventory
+          ? 'z-20 scale-105 shadow-xl sm:scale-110'
+          : 'relative z-10 shadow-md motion-safe:scale-[1.02]'),
         item.blocked && 'border-dashed border-stone-300 dark:border-stone-700',
         waits && 'border-amber-500 dark:border-amber-500',
       )}
     >
-      {compact && <button type="button" className="surface grid w-full place-items-center border-b border-base p-3"
+      {compact && <button type="button" className="surface grid w-full place-items-center rounded-t-md border-b border-base p-3"
         aria-label={`Описание: ${item.name}`} aria-controls={ruleId} aria-expanded={showRule}
         onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setPreview(true) }}
         onClick={() => {
@@ -75,9 +83,9 @@ export function ItemCard({
           setExpanded(!expanded)
         }}
         onKeyDown={(e) => { if (e.key === 'Escape') { setExpanded(false); setPreview(false) } }}>
-        <ItemIcon defId={item.defId} kind={item.kind} icons={event.settings.icons} size={showRule ? 'lg' : 'md'} />
+        <ItemIcon defId={item.defId} kind={item.kind} icons={event.settings.icons} size={inventory || showRule ? 'lg' : 'md'} />
       </button>}
-      <div className="p-3">
+      <div className={cn('p-3', inventory && 'flex flex-col')}>
       {waits && <p className="mb-1 text-xs font-semibold text-link">Нужно действие</p>}
       <div className="flex flex-wrap items-center gap-2">
         {!compact && <ItemIcon defId={item.defId} kind={item.kind} icons={event.settings.icons} />}
@@ -90,17 +98,25 @@ export function ItemCard({
         {item.status && <Badge>{item.status}</Badge>}
         {item.note && <Badge tone="amber">{item.note}</Badge>}
         {item.blocked && <Badge>заблокирован</Badge>}
-        {item.needsConfirm && !item.confirmed && !item.rejected && playerPartFilled(item) && <Badge>ждёт судью</Badge>}
+      {item.needsConfirm && !item.confirmed && !item.rejected && (item.movieReview || (item.fields.length > 0 && playerPartFilled(item))) && <Badge>ждёт судью</Badge>}
         {item.confirmed && <Badge tone="green">подтверждено</Badge>}
         {item.rejected && <Badge>отклонено</Badge>}
         {item.placement === 'used' && <Badge>использован</Badge>}
       </div>
-      <div id={ruleId} className={cn('mt-1', compact && !showRule && 'line-clamp-3')}>
+      {inventory ? <div className="relative order-last mt-2">
+        <div inert={showRule} aria-hidden={showRule || undefined} className={cn('line-clamp-3', showRule && 'invisible')}>
+          <RuleText text={item.concept} className="text-base" />
+        </div>
+        <div id={ruleId} hidden={!showRule} className="surface-2 absolute inset-x-[-0.75rem] top-[-0.25rem] rounded-b-md px-3 pt-1 pb-3 shadow-md">
+          <RuleText text={item.concept} className="text-base" />
+        </div>
+      </div> : <div id={ruleId} className={cn('mt-1', compact && !showRule && 'line-clamp-3')}>
         <RuleText text={item.concept} />
-      </div>
+      </div>}
 
       {item.rejected && item.rejectReason && <p className="mt-2 text-sm text-danger">{item.rejectReason}</p>}
-      {(item.fields.length > 0 || decision) && <ItemFields slug={slug} item={item} members={members} editAs={editAs} decision={decision} />}
+      {item.movieReview && <MovieReviewBlock report={item.movieReview} editSlug={movieEditSlug} />}
+      {item.movieReview ? decision?.() : (item.fields.length > 0 || decision) && <ItemFields slug={slug} item={item} members={members} editAs={editAs} decision={decision} />}
 
       {item.useLabel && canUse && (
         <div className="mt-2 flex flex-wrap items-center gap-2">

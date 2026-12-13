@@ -13,6 +13,8 @@ import (
 func (s *Server) routePlay(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/events/{slug}/players/{userID}", s.getPlayer)
 	mux.HandleFunc("POST /api/events/{slug}/steps/{id}/spin", s.spin)
+	mux.HandleFunc("POST /api/events/{slug}/spins/{id}/acknowledge", s.acknowledgeSpin)
+	mux.HandleFunc("POST /api/events/{slug}/steps/{id}/watch", s.watchMovie)
 	mux.HandleFunc("POST /api/events/{slug}/steps/{id}/choose", s.choose)
 	mux.HandleFunc("POST /api/events/{slug}/steps/{id}/finish", s.finish)
 	mux.HandleFunc("POST /api/events/{slug}/items/{id}/use", s.useItem)
@@ -33,6 +35,28 @@ func (s *Server) routePlay(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/events/{slug}/grants", s.grantItem)
 	mux.HandleFunc("POST /api/events/{slug}/point-grants", s.grantPoints)
 	mux.HandleFunc("GET /api/events/{slug}/stream", s.stream)
+}
+
+func (s *Server) acknowledgeSpin(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok || !requireLogin(w, r) {
+		return
+	}
+	v, err := s.play.AcknowledgeSpin(r.Context(), r.PathValue("slug"), user(r), id)
+	respond(s, w, http.StatusOK, v, err)
+}
+
+func (s *Server) watchMovie(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok || !requireLogin(w, r) {
+		return
+	}
+	var req api.WatchMovieRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	v, err := s.play.WatchMovie(r.Context(), r.PathValue("slug"), user(r), id, req)
+	respond(s, w, http.StatusOK, v, err)
 }
 
 func (s *Server) getPlayer(w http.ResponseWriter, r *http.Request) {

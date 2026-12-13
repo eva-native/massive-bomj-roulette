@@ -24,9 +24,10 @@ import (
 const maxPlayTimeMs = int64(game.MaxHours) * 3600 * 1000
 
 // currentGame is the playthrough the player is playing now, or nil.
-func currentGame(ss *session, p game.PlayerID) *game.Playthrough {
+func (s *Service) currentGame(ss *session, p game.PlayerID) *game.Playthrough {
 	t := ss.st.CurrentTurn(p)
-	if t == nil {
+	step := s.eng.CurrentStep(ss.st, t)
+	if step == nil || step.Kind != game.StepPlay || s.eng.PendingReceipt(ss.st, t) != nil {
 		return nil
 	}
 	pt := ss.st.Playthrough(t.Playthrough)
@@ -38,14 +39,14 @@ func currentGame(ss *session, p game.PlayerID) *game.Playthrough {
 
 // canEditPlayTime: the player or a judge, while the game is being played.
 func canEditPlayTime(ss *session, p game.PlayerID) bool {
-	if ss.viewer == nil || ss.ev.Status != events.StatusActive || currentGame(ss, p) == nil {
+	if ss.viewer == nil || ss.ev.Status != events.StatusActive {
 		return false
 	}
 	return ss.member.IsJudge || ss.viewerID() == p && ss.member.IsParticipant
 }
 
-func playTime(ctx context.Context, q *db.Queries, ss *session, p game.PlayerID) (api.PlayTime, error) {
-	pt := currentGame(ss, p)
+func (s *Service) playTime(ctx context.Context, q *db.Queries, ss *session, p game.PlayerID) (api.PlayTime, error) {
+	pt := s.currentGame(ss, p)
 	if pt == nil || ss.frozen != nil {
 		return api.PlayTime{}, nil
 	}
@@ -65,7 +66,7 @@ func (s *Service) PlayTime(ctx context.Context, slug string, viewer *auth.User, 
 			return events.ErrNotFound
 		}
 		var err error
-		out, err = playTime(ctx, ss.q, ss, p)
+		out, err = s.playTime(ctx, ss.q, ss, p)
 		return err
 	})
 	return out, err
@@ -84,14 +85,14 @@ func (s *Service) UpdatePlayTime(ctx context.Context, slug string, viewer *auth.
 	if err := requireMember(ss); err != nil {
 		return api.PlayTime{}, err
 	}
-	pt := currentGame(ss, p)
+	pt := s.currentGame(ss, p)
 	if pt == nil {
 		return api.PlayTime{}, fmt.Errorf("%w: время сохраняется, пока идёт игра", events.ErrConflict)
 	}
 	if !canEditPlayTime(ss, p) {
 		return api.PlayTime{}, fmt.Errorf("%w: это время другого участника", events.ErrForbidden)
 	}
-	cur, err := playTime(ctx, s.st.Queries, ss, p)
+	cur, err := s.playTime(ctx, s.st.Queries, ss, p)
 	if err != nil {
 		return api.PlayTime{}, err
 	}

@@ -18,7 +18,7 @@ export function itemPicture(defId: string, custom: string | undefined, isBroken:
 export const kindLabels: Record<string, string> = {
   effect: 'Эффекты',
   bonus: 'Бонусы',
-  drop: 'Дроп-дебаффы',
+  drop: 'Дебаффы',
 }
 
 /** Fallback for items without a working picture. */

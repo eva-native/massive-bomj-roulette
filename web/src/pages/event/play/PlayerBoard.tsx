@@ -3,8 +3,8 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type For
 import { Link } from 'react-router'
 import { useGames, useItems } from '@/api/events'
 import { useMe } from '@/api/hooks'
-import { playKeys, useQueue, useChoose, useFinish, usePlayTime, useSpin, useUpdatePlayTime } from '@/api/play'
-import { MaxReview, type EventDetail, type Game, type ItemView, type OutcomePreview, type PlayerView, type PlaythroughView, type PlayTime as SavedPlayTime, type ReportEffect, type StepView, type TurnView } from '@/api/types.gen'
+import { playKeys, useAcknowledgeSpin, useQueue, useChoose, useFinish, usePlayTime, useSpin, useUpdatePlayTime } from '@/api/play'
+import { MaxReview, type EventDetail, type Game, type ItemReceipt, type ItemView, type OutcomePreview, type PlayerView, type PlaythroughView, type PlayTime as SavedPlayTime, type ReportEffect, type StepView, type TurnView } from '@/api/types.gen'
 import { Button } from '@/components/Button'
 import { DurationInput } from '@/components/DurationInput'
 import { CatalogArt } from '@/components/CatalogArt'
@@ -22,23 +22,25 @@ import { blankValue, waitingFirst } from '@/lib/itemState'
 import { timerKey, useLocalTimer } from '@/lib/localTimer'
 import { reviewTooLong } from '@/lib/review'
 import { showNotice } from '@/lib/notice'
-import { ratingLabels } from '@/lib/rating'
 import { useGameSubmissionAccess } from '../poolAccess'
 import { ItemCard } from './ItemCard'
 import { EditPlaythrough, UndoStep } from './JudgeTools'
 import { JudgeDecision } from './JudgeDecision'
 import { PlayTime } from './PlayTime'
 import { EditReview } from './EditReview'
+import { MovieReviewBlock, MovieStep, RatingChoice } from './MovieStep'
 import { TurnWheel, type RealRoll } from './TurnWheel'
 
 const stepNames: Record<string, string> = {
   spin_items: 'Колесо предметов',
-  spin_drop: 'Колесо дроп-дебаффов',
+  spin_drop: 'Колесо дебаффов',
   choose_player: 'Выбор участника',
   spin_game: 'Колесо игр',
   choose_item: 'Выбор предмета',
   choose_game: 'Выбор игры',
   spin_movie: 'Киноколесо',
+  choose_deal: 'Решение по сделке',
+  watch_movie: 'Просмотр фильма',
   play: 'Игра',
 }
 
@@ -71,8 +73,8 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
   const queue = useQueue(event.slug, isJudge && active)
   const decision = isJudge && active && turn?.waiting
     ? queue.data?.find((e) => e.kind === 'playthrough' && e.id === turn.playthrough?.id) : undefined
-  const editAs = !active || rolling ? null : isJudge ? 'judge' : ownParticipant ? 'player' : null
-  const canUse = active && ownParticipant && Boolean(turn) && !rolling
+  const editAs = !active || rolling ? null : isJudge ? 'judge' : ownParticipant && !turn?.receipt ? 'player' : null
+  const canUse = active && ownParticipant && Boolean(turn) && !turn?.receipt && !rolling
   const { data: games } = useGames(event.slug)
   const items = useItems(event.slug).data ?? []
   const doSpin = (stepId: number) => {
@@ -111,9 +113,11 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
   const currentGame = turn?.playthrough
   // Older frozen boards may only have a rating in the public catalogue.
   const catalogRating = currentGame?.catalogRating ?? games?.find((game) => game.id === currentGame?.gameId)?.rating
-  const playing = Boolean(currentGame && (!turn?.current || turn.current.kind === 'play'))
+  const watching = turn?.current?.kind === 'watch_movie'
+  const hasMoviePhase = turn?.steps.some((step) => step.kind === 'watch_movie')
+  const playing = Boolean(currentGame && !turn?.receipt && (!turn?.current || turn.current.kind === 'play'))
   const activePlay = active && turn?.current?.kind === 'play' && currentGame && !turn.waiting && view.canAct
-  const result = spinning?.done && sameTurnStep(turn, spinning.result.view.turn) ? spinning.result.label : null
+  const result = !turn?.receipt && spinning?.done && sameTurnStep(turn, spinning.result.view.turn) ? spinning.result.label : null
   const resultRef = useRef<HTMLParagraphElement>(null)
   useLayoutEffect(() => {
     if (result && (document.activeElement === document.body || document.activeElement?.hasAttribute('data-spin-trigger'))) {
@@ -132,7 +136,7 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
           {groups.length > 1 && <h4 className="sr-only">{kindLabels[kind] ?? kind}</h4>}
           {group.map(({ item, waits }) => (
             <ItemCard key={item.id} slug={event.slug} item={item} definition={items.find(({ id }) => id === item.defId)}
-              members={event.members} editAs={editAs} canUse={canUse} compact waits={waits} />
+              members={event.members} editAs={editAs} canUse={canUse} compact waits={waits} movieEditSlug={reviewSlug ?? undefined} />
           ))}
         </Fragment>
       ))}</div>
@@ -150,10 +154,11 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
         </span>
       </div>}
       <div className="surface flex flex-col justify-between gap-2 rounded-lg p-1.5 sm:flex-row sm:items-center sm:p-2">
-        <ol aria-label="Фазы хода" className="grid min-w-0 grid-cols-2 gap-1.5 text-xs sm:flex">
-          <li aria-current={turn && !playing ? 'step' : undefined} className={cn('rounded-md border border-transparent px-3 py-2 text-sub', turn && !playing && 'accent-tag border-current')}>1. Крутка колеса</li>
+        <ol aria-label="Фазы хода" className="flex min-w-0 flex-wrap gap-1.5 text-xs">
+          <li aria-current={turn && !playing && !watching ? 'step' : undefined} className={cn('rounded-md border border-transparent px-3 py-2 text-sub', turn && !playing && !watching && 'accent-tag border-current')}>1. Крутка колеса</li>
+          {hasMoviePhase && <li aria-current={watching ? 'step' : undefined} className={cn('rounded-md border border-transparent px-3 py-2 text-sub', watching && 'accent-tag border-current')}>2. Просмотр фильма</li>}
           <li aria-current={playing ? 'step' : undefined} className={cn('flex min-w-0 items-center gap-2 rounded-md border border-transparent px-3 py-2 text-sub', playing && 'accent-tag border-current')}>
-            <span className="shrink-0">2. Прохождение</span>
+            <span className="shrink-0">{hasMoviePhase ? 3 : 2}. Прохождение</span>
             {currentGame && <span className="surface-2 hidden min-w-0 truncate rounded px-1.5 py-0.5 font-mono text-[11px] text-sub sm:inline" aria-hidden>{currentGame.game}</span>}
           </li>
         </ol>
@@ -161,15 +166,17 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
       </div>
       {result && <p ref={resultRef} tabIndex={-1} role="status" className="surface-2 rounded-md px-4 py-3 text-sm font-semibold">Выпало: {result}</p>}
       {!turn && <Card className="text-sm text-sub">Текущего хода нет.</Card>}
-      {!playing ? <>
+      {watching && turn?.current?.movie ? <MovieStep key={turn.current.id} slug={event.slug} stepId={turn.current.id}
+        movie={turn.current.movie} canAct={active && view.canAct} /> : !playing ? <>
         {turn && <StepList turn={turn} groups={groups} />}
         {!rolling && turn?.waiting && <TurnWaiting>
           {active && turn.current?.kind === 'spin_game' && !turn.wheel && !turn.privateGamePool
             ? <EmptyGameWheel event={event} games={games} viewerId={me?.id} ownParticipant={ownParticipant} />
             : turn.waiting}
         </TurnWaiting>}
-        {!rolling && turn?.current?.kind.startsWith('choose_') && <ChoiceStep slug={event.slug} step={turn.current} canAct={active && view.canAct} />}
-        {(roll || turn?.wheel) && <TurnWheel slug={event.slug} settings={event.settings} view={view} active={active} games={games ?? []}
+        {!rolling && turn?.receipt && <Receipt key={turn.receipt.spinId} receipt={turn.receipt} event={event} canAct={active && ownParticipant} />}
+        {!rolling && turn?.current?.kind.startsWith('choose_') && <ChoiceStep slug={event.slug} step={turn.current} game={currentGame?.game} canAct={active && view.canAct} />}
+        {(roll || (turn?.wheel && !turn.receipt)) && <TurnWheel slug={event.slug} settings={event.settings} view={view} active={active} games={games ?? []}
           roll={roll} pending={spin.isPending} error={spin.error} onSpin={doSpin} onStop={finishSpin} />}
         {!!onGame.length && effects}
       </> : <>
@@ -181,7 +188,7 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
         </>}
       </>}
       {turn && isJudge && active && <UndoStep slug={event.slug} playerId={view.player.id} turn={turn} disabled={rolling} />}
-      <section className="flat-panel order-4 flex flex-col gap-2">
+      {!watching && <section className="flat-panel order-4 flex flex-col gap-2">
         <header className="flex items-center justify-between gap-2 border-b border-base pb-3">
           <div>
             <h3 className="text-sm font-bold uppercase tracking-wider">Карман (Инвентарь игрока)</h3>
@@ -191,11 +198,11 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
         </header>
         {sharedHint && <p className="text-xs text-muted">Применить бонусы из кармана {sharedHint}</p>}
         {!view.pocket.length && <p className="text-sm text-muted">Карман пуст.</p>}
-        <div className="catalog-grid">{groupPocket(view.pocket).map(({ item, count }) => (
+        <div className="catalog-grid items-start">{groupPocket(view.pocket).map(({ item, count }) => (
           <ItemCard key={item.id} slug={event.slug} item={item} definition={items.find(({ id }) => id === item.defId)} members={event.members} editAs={null}
-            canUse={canUse} compact count={count} hideHint={sharedHint !== null} />
+            canUse={canUse} compact inventory count={count} hideHint={sharedHint !== null} />
         ))}</div>
-      </section>
+      </section>}
       <History className="order-5" view={view} icons={event.settings.icons} judgeSlug={isJudge && active ? event.slug : null} reviewSlug={reviewSlug} />
     </div>
   )
@@ -205,11 +212,32 @@ function sameTurnStep(first: TurnView | null, second: TurnView | null) {
   return first?.id === second?.id && first?.current?.id === second?.current?.id &&
     first?.current?.kind === second?.current?.kind && first?.playthrough?.id === second?.playthrough?.id &&
     first?.playthrough?.outcome === second?.playthrough?.outcome && first?.waiting === second?.waiting &&
+    first?.receipt?.spinId === second?.receipt?.spinId &&
     first?.steps.length === second?.steps.length &&
     (first?.steps.every((step, index) => {
       const other = second?.steps[index]
       return other?.id === step.id && other.done === step.done && other.result === step.result
     }) ?? true)
+}
+
+function Receipt({ event, receipt, canAct }: { event: EventDetail; receipt: ItemReceipt; canAct: boolean }) {
+  const acknowledge = useAcknowledgeSpin(event.slug)
+  const title = useId()
+  const heading = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(() => {
+    if (canAct) heading.current?.focus()
+  }, [canAct])
+  return <section className="surface space-y-3 rounded-lg p-5" aria-labelledby={title}>
+    <h3 id={title} ref={heading} tabIndex={-1} className="text-sm font-bold uppercase tracking-wider">Подтверждение получения</h3>
+    <div className="flex items-center gap-3">
+      <ItemIcon defId={receipt.item.defId} kind={receipt.item.kind} icons={event.settings.icons} size="lg" />
+      <p className="font-semibold">{receipt.item.label}</p>
+    </div>
+    <RuleText text={receipt.concept} />
+    {canAct ? <Button disabled={acknowledge.isPending} onClick={() => acknowledge.mutate(receipt.spinId)}>Получено</Button>
+      : <p className="text-sm text-muted">Ожидает подтверждения игрока.</p>}
+    <ErrorText error={acknowledge.error} />
+  </section>
 }
 
 /** The items on the game by kind, in the order effects, drop debuffs, bonuses; each keeps its order (waiting first). */
@@ -277,7 +305,7 @@ function PlayingPanel({ playthrough, rating, timer, effects }: {
 /** Where the chips' names are shorter than stepNames (the full ones, over the wheel); the rest are the same. */
 const chipShort: Record<string, string> = {
   spin_items: 'Предметы',
-  spin_drop: 'Дроп-дебаффы',
+  spin_drop: 'Дебаффы',
   play: 'Прохождение',
 }
 
@@ -431,7 +459,7 @@ function OwnPlay({
   )
 }
 
-function ChoiceStep({ slug, step, canAct }: { slug: string; step: StepView; canAct: boolean }) {
+function ChoiceStep({ slug, step, game, canAct }: { slug: string; step: StepView; game?: string; canAct: boolean }) {
   const choose = useChoose(slug)
   return (
     <div className="flex flex-col gap-2">
@@ -439,6 +467,7 @@ function ChoiceStep({ slug, step, canAct }: { slug: string; step: StepView; canA
         {stepNames[step.kind]}
         {step.addedBy && <span className="font-normal text-muted"> · {step.addedBy}</span>}
       </p>
+      {step.kind === 'choose_deal' && game && <p className="text-sm text-sub">Выпавшая игра: <strong>{game}</strong></p>}
       {!step.options.length && <p className="text-sm text-sub">Пока нет доступных вариантов.</p>}
       <div className="flex flex-wrap gap-2">
         {step.options.map((o) => (
@@ -455,7 +484,7 @@ function ChoiceStep({ slug, step, canAct }: { slug: string; step: StepView; canA
 /** The outcomes with what each leads to, in the words of docs/rules («Подсчёт очков»). */
 const outcomeChoices: { value: Outcome; label: string; leads: string }[] = [
   { value: 'completed', label: 'Прошёл', leads: 'База, скорость, возможный рекорд и очки предметов. После подтверждения — общее колесо предметов.' },
-  { value: 'dropped', label: 'Дропнул', leads: 'Обычно минус половина базы; предметы могут изменить итог. После подтверждения — от 1 до 3 круток дроп-дебаффов по времени игры.' },
+  { value: 'dropped', label: 'Дропнул', leads: 'Обычно минус половина базы; предметы могут изменить итог. После подтверждения — от 1 до 3 круток дебаффов по времени игры.' },
   { value: 'tech', label: 'Тех. дроп', leads: 'Игра не запускается или сломана. Без очков и штрафа; после подтверждения — колесо игр, предметы переносятся.' },
 ]
 
@@ -541,6 +570,7 @@ function FinishForm({
   // What keeps the button off, said under it: a disabled button alone does not say why.
   const missing = [
     hours === null ? 'исправьте время прохождения' : hoursRequired && !hours ? 'укажите время прохождения' : null,
+    reviewRequired && rating === undefined ? 'поставьте оценку игре' : null,
     reviewRequired && !review.trim() ? 'напишите обзор' : null,
     reviewTooLong(review) ? `сократите обзор до ${MaxReview.toLocaleString('ru-RU')} символов` : null,
   ].filter((m) => m !== null)
@@ -552,7 +582,7 @@ function FinishForm({
     if (outcome === 'dropped') {
       const points = preview ? `Дроп: ${outcomePoints(outcome, preview)}. ` : ''
       const spins = durationCategory(hours)
-      if (!confirm(`${points}После подтверждения судьёй — ${spins} ${plural(spins, 'крутка', 'крутки', 'круток')} дроп-дебаффов. Отправить итог?`)) return
+      if (!confirm(`${points}После подтверждения судьёй — ${spins} ${plural(spins, 'крутка', 'крутки', 'круток')} дебаффов. Отправить итог?`)) return
     }
     setSending(true)
     try {
@@ -585,17 +615,9 @@ function FinishForm({
             </Button>
           )}
         </div>
-        {outcome !== 'tech' && <fieldset className="min-w-0 space-y-2 lg:col-span-8">
-          <legend className="sr-only">Оценка игры</legend>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-sub"><span className="accent-warn">★</span> Оценка игры</span>
-            <span className="accent-tag rounded px-2 py-0.5 font-mono text-xs font-semibold" aria-live="polite">{rating === undefined ? 'Без оценки' : `${rating} / 10 — ${ratingLabels[rating - 1]}`}</span>
-          </div>
-          <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-10">
-            {ratingLabels.map((label, index) => <button key={label} type="button" className="rating-btn surface-2 rounded-md py-2 font-mono text-xs text-sub hover:border-[var(--border-strong)]"
-              onClick={() => setDraft({ rating: rating === index + 1 ? undefined : index + 1 })} aria-pressed={rating === index + 1} aria-label={`${index + 1} — ${label}`}>{index + 1}</button>)}
-          </div>
-        </fieldset>}
+        {outcome !== 'tech' && <div className="lg:col-span-8">
+          <RatingChoice label="Оценка игры" rating={rating} onChange={(value) => setDraft({ rating: value })} />
+        </div>}
       </div>
       {hours === null && <p className="text-xs text-danger">Минуты и секунды — от 0 до 59.</p>}
       <Field
@@ -647,6 +669,9 @@ function History({ view, icons, judgeSlug, reviewSlug, className }: {
             {!pt.confirmed && <Badge>ждёт судью</Badge>}
             {judgeSlug && <EditPlaythrough slug={judgeSlug} pt={pt} />}
             {reviewSlug && <EditReview slug={reviewSlug} pt={pt} />}
+            {pt.movieReviews?.map((report) => <div key={report.stepId} className="basis-full">
+              <MovieReviewBlock report={report} editSlug={reviewSlug ?? undefined} />
+            </div>)}
           </HistoryRow>
         })}
       </ul>

@@ -37,7 +37,7 @@ export function RulesTab() {
           .sort((a, b) => Number(b.enabled) - Number(a.enabled))).map((item) =>
           <ItemCard key={item.id} item={item} total={total} icons={event.settings.icons} />)}
       </div>
-      <p className="text-xs text-sub">Указан базовый шанс на общем колесе по весам ивента. На отдельном колесе дропа участвуют только дроп-дебаффы. Подробнее — в <a href={RULES_URL} target="_blank" rel="noreferrer" className="text-link underline">общих правилах ивента</a>.</p>
+      <p className="text-xs text-sub">Указан базовый шанс на общем колесе по весам ивента. На отдельном колесе дропа участвуют только дебаффы. Подробнее — в <a href={RULES_URL} target="_blank" rel="noreferrer" className="text-link underline">общих правилах ивента</a>.</p>
     </div>
   )
 }
