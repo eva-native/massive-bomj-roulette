@@ -288,14 +288,14 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
         <ul className="space-y-1 text-sm text-sub">
           <li>На старте: 3 крутки общего колеса.</li>
           <li>После прохождения: 2 / 4 / 6 круток по часам HLTB.</li>
-          <li>После дропа: 1 / 2 / 3 крутки дроп-дебаффов по подтверждённому времени.</li>
+          <li>После дропа: 1 / 2 / 3 крутки дебаффов по подтверждённому времени.</li>
         </ul>
       </Card>
 
       <Card id="settings-items" className="flex flex-col gap-4">
         <h2 className="font-semibold">Предметы</h2>
         <p className="text-xs text-muted">
-          Вес — относительная частота на колесе. Эффекты, бонусы и дроп-дебаффы есть на общем колесе. Ссылка заменяет стандартную иконку предмета.
+          Вес — относительная частота на колесе. Эффекты, бонусы и дебаффы есть на общем колесе. Ссылка заменяет стандартную иконку предмета.
         </p>
         <div aria-hidden="true" className="hidden gap-3 text-xs font-medium text-muted sm:grid sm:grid-cols-[minmax(12rem,1fr)_minmax(12rem,1fr)_5rem]">
           <span>Вкл · Предмет</span><span>Иконка</span><span>Вес</span>

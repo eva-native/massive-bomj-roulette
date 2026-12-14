@@ -256,13 +256,20 @@ type TurnView struct {
 	// bonuses used on it and multi-game items still running.
 	Items []ItemView `json:"items"`
 	// Waiting explains why nothing can be done right now, if so.
-	Waiting         string `json:"waiting"`
-	PrivateGamePool bool   `json:"privateGamePool,omitempty"`
+	Waiting         string       `json:"waiting"`
+	PrivateGamePool bool         `json:"privateGamePool,omitempty"`
+	Receipt         *ItemReceipt `json:"receipt,omitempty"`
+}
+
+type ItemReceipt struct {
+	SpinID  int64  `json:"spinId"`
+	Item    Sector `json:"item"`
+	Concept string `json:"concept"`
 }
 
 type StepView struct {
 	ID   int64  `json:"id"`
-	Kind string `json:"kind"` // spin_items | spin_drop | choose_player | choose_item | spin_game | choose_game | spin_movie | play
+	Kind string `json:"kind"`
 	Done bool   `json:"done"`
 	// Result is a short label of what happened ("Зарплата", a game title…).
 	Result string `json:"result"`
@@ -270,6 +277,7 @@ type StepView struct {
 	AddedBy string `json:"addedBy"`
 	// Options for game, player or item choices.
 	Options []Option `json:"options"`
+	Movie   *Movie   `json:"movie,omitempty"`
 }
 
 type Option struct {
@@ -314,7 +322,17 @@ type PlaythroughView struct {
 	TimerMs int64 `json:"timerMs"`
 	// Preview is set for the player while they play this game, for the
 	// outcome form.
-	Preview *OutcomePreview `json:"preview,omitempty"`
+	Preview      *OutcomePreview `json:"preview,omitempty"`
+	MovieReviews []MovieReview   `json:"movieReviews,omitempty"`
+}
+
+type MovieReview struct {
+	StepID       int64  `json:"stepId"`
+	Movie        Movie  `json:"movie"`
+	Rating       int    `json:"rating"`
+	Review       string `json:"review"`
+	Rejected     bool   `json:"rejected,omitempty"`
+	RejectReason string `json:"rejectReason,omitempty"`
 }
 
 type ReportEffect struct {
@@ -357,9 +375,10 @@ type ItemView struct {
 	Locked bool `json:"locked"`
 	// UseLabel is set for items that can be used by hand; CanUse says
 	// whether it is possible right now, UseHint why not.
-	UseLabel string `json:"useLabel"`
-	CanUse   bool   `json:"canUse"`
-	UseHint  string `json:"useHint"`
+	UseLabel    string       `json:"useLabel"`
+	CanUse      bool         `json:"canUse"`
+	UseHint     string       `json:"useHint"`
+	MovieReview *MovieReview `json:"movieReview,omitempty"`
 }
 
 type FieldView struct {
@@ -389,6 +408,11 @@ type SpinResult struct {
 
 type ChooseRequest struct {
 	Choice int64 `json:"choice"`
+}
+
+type WatchMovieRequest struct {
+	Rating int    `json:"rating"`
+	Review string `json:"review"`
 }
 
 type FinishRequest struct {

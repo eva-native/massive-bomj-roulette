@@ -178,12 +178,12 @@ func TestOncePerPlayerAndSpecialGame(t *testing.T) {
 	sc.s.AddGame(game.Game{Title: "Игра из Преисподней", SpecialKey: "smuta"})
 	sc.s.AddGame(game.Game{Title: "Игра из Чистилища", SpecialKey: "zemsky_sobor"})
 
-	for _, id := range []string{"reflex", "hungry", "anthem", "one_punch"} {
+	for _, id := range []string{"reflex", "hungry", "anthem", "one_punch", "johnny", "papich", "not_casual"} {
 		if slices.Contains(sc.wheel(a), id) {
 			t.Fatalf("retired item %s is on the wheel", id)
 		}
 	}
-	spinItems(sc, a, "smuta", "zemsky_sobor", "johnny")
+	spinItems(sc, a, "smuta", "zemsky_sobor", "geralt")
 	sc.expectWheel(a, "Смута", "Игра из Преисподней")
 	sc.spin(a, "Смута")
 	if got := sc.currentGame(a); got != "Смута" {

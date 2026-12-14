@@ -15,9 +15,10 @@ import (
 type PlayerID int64
 
 type Player struct {
-	ID    PlayerID
-	Name  string
-	Judge bool
+	ID     PlayerID
+	Name   string
+	Judge  bool
+	Former bool // retained for history, ineligible for new player actions
 }
 
 type Game struct {
@@ -100,7 +101,9 @@ const (
 	StepSpinGame     StepKind = "spin_game"     // game wheel
 	StepChooseGame   StepKind = "choose_game"   // pick a game from Options
 	StepSpinMovie    StepKind = "spin_movie"    // movie wheel
-	StepPlay         StepKind = "play"          // the game is being played
+	StepChooseDeal   StepKind = "choose_deal"
+	StepWatchMovie   StepKind = "watch_movie"
+	StepPlay         StepKind = "play" // the game is being played
 )
 
 // GameFilter records which bonus narrowed a spin so its restriction can be undone independently.
@@ -121,9 +124,11 @@ type Step struct {
 	ChoiceBy    int64     `json:",omitempty"`
 	ItemChoices []string  `json:",omitempty"`
 	ChoiceWheel WheelKind `json:",omitempty"`
-	Options     []int64   // choose_game: allowed game ids
-	Result      int64     // spin/choose result: item, game, movie or player id
-	SpinID      int64
+	// ForcedGameChoiceBy records the bonus forced to replace the game spin.
+	ForcedGameChoiceBy int64   `json:",omitempty"`
+	Options            []int64 // choose_game: allowed game ids
+	Result             int64   // spin/choose result: item, game, movie or player id
+	SpinID             int64
 }
 
 type Turn struct {
@@ -162,15 +167,16 @@ type Sector struct {
 
 // Spin is a snapshot of a wheel at spin time and its result.
 type Spin struct {
-	ID      int64
-	Seq     int64
-	Player  PlayerID
-	TurnID  int64
-	StepID  int64
-	Wheel   WheelKind
-	Sectors []Sector
-	Result  int // index into Sectors
-	Voided  bool
+	ID              int64
+	Seq             int64
+	Player          PlayerID
+	TurnID          int64
+	StepID          int64
+	Wheel           WheelKind
+	Sectors         []Sector
+	Result          int // index into Sectors
+	Voided          bool
+	AwaitingReceipt bool `json:",omitempty"`
 }
 
 func (s *Spin) Picked() Sector { return s.Sectors[s.Result] }
@@ -250,7 +256,8 @@ type Item struct {
 	Input        map[string]any
 	Confirmed    bool
 	Rejected     bool
-	RejectReason string `json:",omitempty"`
+	RejectReason string       `json:",omitempty"`
+	MovieReport  *MovieReport `json:",omitempty"`
 	// Submitted marks an item whose owner sent all required fields to the
 	// judge. Until the judge rejects it, the owner cannot change them.
 	Submitted bool
@@ -260,6 +267,13 @@ type Item struct {
 	// the item that caused it, so a reroll of that item can undo it.
 	Finished   bool
 	FinishedBy int64
+}
+
+type MovieReport struct {
+	Movie  int64
+	Title  string
+	Rating int
+	Review string
 }
 
 // State is everything the engine knows about one event.
@@ -307,6 +321,11 @@ func (s *State) Player(id PlayerID) *Player {
 		}
 	}
 	return nil
+}
+
+func (s *State) IsParticipant(id PlayerID) bool {
+	p := s.Player(id)
+	return p != nil && !p.Former
 }
 
 func (s *State) Game(id int64) *Game {

@@ -119,7 +119,7 @@ func TestConcurrentJudgesCanOnlyDecideReportOnce(t *testing.T) {
 	}
 	turn := f.spin(f.alice, "Portal").View.Turn
 	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, turn.Current.ID, api.FinishRequest{
-		Outcome: "completed", Hours: 8, Review: "Обзор",
+		Outcome: "completed", Hours: 8, Review: "Обзор", Rating: new(8),
 	}); err != nil {
 		t.Fatal(err)
 	}

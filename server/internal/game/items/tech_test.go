@@ -19,6 +19,7 @@ func TestTechDropCarriesItemsToTheNextGame(t *testing.T) {
 	spinItems(sc, a, "babina", "opaaa", "no_step_back")
 	sc.spin(a, "G1")
 	sc.spin(a, "Шрек")
+	sc.watch(a, 8, "Отзыв")
 	first := sc.playthrough(a)
 
 	// Hours are optional: the game could not be played.

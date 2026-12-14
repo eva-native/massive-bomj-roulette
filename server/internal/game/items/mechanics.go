@@ -1,15 +1,6 @@
 package items
 
-import (
-	"errors"
-
-	"github.com/eva-native/massive-bomj-roulette/server/internal/game"
-)
-
-var (
-	errAlreadyUsed = errors.New("уже использовано")
-	errNoGameYet   = errors.New("игра ещё не выпала")
-)
+import "github.com/eva-native/massive-bomj-roulette/server/internal/game"
 
 // babina adds a movie wheel spin and gives +10 once the movie is watched and
 // the judge confirms it.
@@ -21,6 +12,7 @@ type babinaState struct {
 
 func (babina) OnAttach(_ *game.Ctx, t *game.TurnOps, _ *game.Self) {
 	t.AddStep(game.StepSpinMovie)
+	t.AddStep(game.StepWatchMovie)
 }
 
 func (babina) OnStepDone(_ *game.Ctx, step game.Step, self *game.Self) {
@@ -78,14 +70,6 @@ func (parachute) Score(c *game.ScoreCtx, l *game.Ledger) {
 	if c.Outcome == game.OutcomeDropped {
 		l.Cancel(game.SourceDropPenalty)
 	}
-}
-
-// veteran is «Закаленный ветеран»: if the game has no difficulty choice, the
-// effect is rerolled.
-type veteran struct{}
-
-func (veteran) OnUse(_ *game.Ctx, u *game.UseOps, _ *game.Self) error {
-	return u.RerollSelf()
 }
 
 func (babina) Note(c *game.Ctx, self *game.Self) string {

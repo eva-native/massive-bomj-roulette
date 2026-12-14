@@ -97,7 +97,7 @@ func (sc *scenario) game(title string) *game.Game {
 
 func (sc *scenario) step(p game.PlayerID) *game.Step {
 	sc.t.Helper()
-	st := sc.s.CurrentTurn(p).CurrentStep()
+	st := sc.e.CurrentStep(sc.s, sc.s.CurrentTurn(p))
 	if st == nil {
 		sc.t.Fatalf("player %d has no current step", p)
 	}
@@ -106,8 +106,9 @@ func (sc *scenario) step(p game.PlayerID) *game.Step {
 
 func (sc *scenario) steps(p game.PlayerID) []game.StepKind {
 	var out []game.StepKind
-	for _, st := range sc.s.CurrentTurn(p).Steps {
-		if !st.Done {
+	turn := sc.s.CurrentTurn(p)
+	for _, st := range turn.Steps {
+		if !st.Done && sc.e.StepAvailable(sc.s, turn, st) {
 			out = append(out, st.Kind)
 		}
 	}
@@ -159,6 +160,13 @@ func (sc *scenario) choose(p game.PlayerID, id int64) {
 	sc.t.Helper()
 	if err := sc.e.Choose(sc.s, p, sc.step(p).ID, id); err != nil {
 		sc.t.Fatalf("choose %d: %v", id, err)
+	}
+}
+
+func (sc *scenario) watch(p game.PlayerID, rating int, review string) {
+	sc.t.Helper()
+	if err := sc.e.WatchMovie(sc.s, p, sc.step(p).ID, rating, review); err != nil {
+		sc.t.Fatal(err)
 	}
 }
 
