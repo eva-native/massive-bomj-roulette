@@ -93,9 +93,12 @@ func TestGrantedMovieReportKeepsItsOriginAfterTechDrop(t *testing.T) {
 		t.Fatal(err)
 	}
 	sc.spin(a, "G1")
-	if _, _, err := sc.e.Wheel(sc.s, a, sc.step(a).ID); sc.step(a).Kind != game.StepSpinMovie || err != game.ErrEmptyWheel {
-		t.Fatalf("empty movie wheel did not wait: %v", err)
+	step := sc.step(a)
+	if step.Kind != game.StepSpinMovie {
+		t.Fatalf("expected the movie wheel, got %s", step.Kind)
 	}
+	_, _, err = sc.e.Wheel(sc.s, a, step.ID)
+	expectErr(t, err, game.ErrEmptyWheel)
 	sc.s.AddMovie(game.Movie{Title: "Шрек", AddedBy: a})
 	sc.spin(a, "Шрек")
 	watchID, turnID := sc.step(a).ID, sc.s.CurrentTurn(a).ID
