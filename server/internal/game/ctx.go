@@ -178,10 +178,11 @@ func toInt(v any) (int, bool) {
 // TurnOps changes the steps of the current turn. Steps are inserted right
 // after the step being processed, in the order they are added.
 type TurnOps struct {
-	r    *run
-	turn *Turn
-	item *Item
-	pos  int // insert position in turn.Steps
+	r         *run
+	turn      *Turn
+	item      *Item
+	pos       int // insert position in turn.Steps
+	fromGrant bool
 }
 
 func newTurnOps(r *run, t *Turn, anchor *Step, it *Item) *TurnOps {
@@ -199,7 +200,7 @@ func (t *TurnOps) insert(st *Step, at int) {
 }
 
 func (t *TurnOps) newStep(kind StepKind) *Step {
-	return &Step{ID: t.r.s.id(), Kind: kind, CreatedBy: t.item.ID, CreatedSeq: t.r.s.seq()}
+	return &Step{ID: t.r.s.id(), Kind: kind, CreatedBy: t.item.ID, CreatedSeq: t.r.s.seq(), FromGrant: t.fromGrant}
 }
 
 // AddStep inserts a step after the current one.
@@ -470,8 +471,12 @@ func (r *run) prepareItemChoice(t *Turn, st *Step, it *Item) error {
 }
 
 func (c *Ctx) HeldByAnotherPlayer() bool {
-	return slices.ContainsFunc(c.r.s.Items, func(it *Item) bool {
-		return it.DefID == c.item.DefID && it.Player != c.Player() && it.Placement == PlacePocket
+	return c.r.heldByAnotherPlayer(c.Player(), c.item.DefID)
+}
+
+func (r *run) heldByAnotherPlayer(p PlayerID, defID string) bool {
+	return slices.ContainsFunc(r.s.Items, func(it *Item) bool {
+		return it.DefID == defID && it.Player != p && it.Placement == PlacePocket
 	})
 }
 
@@ -499,7 +504,7 @@ func (r *run) applyForcedChoices(t *Turn) {
 			continue
 		}
 		for _, st := range t.Steps {
-			if !st.Done && st.Kind == chooser.WheelStep() && r.prepareItemChoice(t, st, it) == nil {
+			if !st.Done && !st.Skipped && st.Kind == chooser.WheelStep() && r.prepareItemChoice(t, st, it) == nil {
 				it.Placement, it.TurnID = PlaceUsed, t.ID
 				break
 			}

@@ -108,12 +108,12 @@ func (s *Service) GrantItem(ctx context.Context, slug string, viewer *auth.User,
 			return events.ErrNotFound
 		}
 		if !member.IsParticipant {
-			return fmt.Errorf("%w: бонус можно выдать только участнику", events.ErrConflict)
+			return fmt.Errorf("%w: предмет можно выдать только участнику", events.ErrConflict)
 		}
 		if s.def(req.DefID) == nil {
 			return events.ErrNotFound
 		}
-		item, err := s.eng.GrantBonus(ss.st, ss.viewerID(), target, req.DefID)
+		item, err := s.eng.GrantItem(ss.st, ss.viewerID(), target, req.DefID)
 		if err != nil {
 			return err
 		}

@@ -19,6 +19,7 @@ func (s *Server) routePlay(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/events/{slug}/steps/{id}/finish", s.finish)
 	mux.HandleFunc("POST /api/events/{slug}/items/{id}/use", s.useItem)
 	mux.HandleFunc("POST /api/events/{slug}/items/{id}/input", s.itemInput)
+	mux.HandleFunc("PATCH /api/events/{slug}/items/{id}/input", s.itemInput)
 	mux.HandleFunc("POST /api/events/{slug}/items/{id}/confirm", s.confirmItem)
 	mux.HandleFunc("POST /api/events/{slug}/playthroughs/{id}/confirm", s.confirmGame)
 	mux.HandleFunc("PATCH /api/events/{slug}/playthroughs/{id}", s.editPlaythrough)
@@ -134,7 +135,11 @@ func (s *Server) itemInput(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := s.play.Input(r.Context(), r.PathValue("slug"), user(r), id, req.Values); err != nil {
+	set := s.play.Input
+	if r.Method == http.MethodPatch {
+		set = s.play.EditItemInput
+	}
+	if err := set(r.Context(), r.PathValue("slug"), user(r), id, req.Values); err != nil {
 		s.serviceError(w, err)
 		return
 	}

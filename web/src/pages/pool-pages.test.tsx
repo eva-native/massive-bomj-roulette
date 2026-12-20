@@ -52,6 +52,39 @@ it('prevents adding at the limit while allowing an existing game to be edited', 
   expect(screen.getByRole('button', { name: 'Изменить' })).toHaveFocus()
 })
 
+it('filters the common pool by credited participant, search and duration together', async () => {
+  const backend = fakeBackend({ me: alice })
+  const common = { rating: 80, year: 2015, specialKey: '', basePoints: 17, coverUrl: '', description: null }
+  backend.addEvent('lbr', 'ЛБР', judge, { games: [
+    { ...common, id: 7, title: 'Portal', hltbHours: 3, addedBy: 3, addedByName: 'Боб' },
+    { ...common, id: 8, title: 'Portal 2', hltbHours: 12, addedBy: 3, addedByName: 'Боб' },
+    { ...common, id: 9, title: 'Portal Stories', hltbHours: 12, addedBy: 4, addedByName: 'Боб' },
+    { ...common, id: 10, title: 'Half-Life', hltbHours: 12, addedBy: 3, addedByName: 'Боб' },
+    { ...common, id: 11, title: 'Смута', specialKey: 'smuta', hltbHours: 12, addedBy: judge.id, addedByName: judge.name },
+  ] })
+  await backend.fetch('/api/events/lbr/join', { method: 'POST' })
+  const event = await (await backend.fetch('/api/events/lbr')).json() as EventDetail
+  await backend.fetch('/api/events/lbr', { method: 'PATCH', body: JSON.stringify({ settings: { ...event.settings, judgeGameSubmissions: true } }) })
+  vi.stubGlobal('fetch', backend.fetch)
+  const user = userEvent.setup()
+  renderApp('/e/lbr/games')
+
+  await screen.findByRole('heading', { name: 'Portal 2' })
+  const author = screen.getByRole('combobox', { name: 'Фильтр по участнику' })
+  expect(author).toHaveDisplayValue('Все участники')
+  expect(within(author).getAllByRole('option', { name: 'Боб' })).toHaveLength(2)
+  await user.selectOptions(author, '3')
+  await user.type(screen.getByRole('searchbox'), 'PORTAL')
+  await user.click(screen.getByRole('button', { name: /Средние/ }))
+  expect(screen.getByRole('heading', { name: 'Portal 2' })).toBeInTheDocument()
+  for (const name of ['Portal', 'Half-Life', 'Portal Stories', 'Смута']) {
+    expect(screen.queryByRole('heading', { name })).not.toBeInTheDocument()
+  }
+  await user.selectOptions(author, '')
+  expect(screen.getByRole('heading', { name: 'Portal Stories' })).toBeInTheDocument()
+  expect(backend.requests.some(({ url }) => url.endsWith('?private=1'))).toBe(false)
+})
+
 it('only turns HTTP movie titles into links', async () => {
   const backend = fakeBackend()
   backend.addEvent('lbr', 'ЛБР', judge, { movies: ['https://example.com/movie', 'javascript:alert(1)'].map((title, id) => ({ id, title, addedBy: 1, addedByName: 'Судья', year: null, rating: null })) })

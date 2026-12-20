@@ -25,7 +25,7 @@ func (r *run) rewindTo(t *Turn, anchor *Step) error {
 	removed := map[int64]bool{}
 	for _, st := range t.Steps[i+1:] {
 		switch {
-		case st.CreatedSeq > since:
+		case st.CreatedSeq > since && !st.FromGrant:
 			removed[st.ID] = true
 		case st.Done:
 			return ErrTooLate

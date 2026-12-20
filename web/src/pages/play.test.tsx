@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { eventKeys } from '@/api/events'
@@ -74,6 +74,22 @@ async function joinAs(backend: ReturnType<typeof setup>, me: Me) {
 }
 
 describe('new turn steps', () => {
+  it('uses the game step supplied by the server after empty item steps were skipped', async () => {
+    const backend = setup(alice)
+    await joinAs(backend, alice)
+    const current = view(turn([step(14, 'spin_game'), step(15, 'play')], {
+      wheel: { kind: 'games', sectors: [{ label: 'Portal', weight: 1, defId: '', kind: '' }] },
+    }))
+    backend.on('GET', /\/players\/2$/, () => current)
+    vi.stubGlobal('fetch', backend.fetch)
+    renderApp('/e/lbr/play')
+    const steps = await screen.findByRole('list', { name: 'Шаги хода' })
+    expect(steps).toHaveTextContent('Колесо игр')
+    expect(steps).not.toHaveTextContent(/Предметы|Дебаффы|Выбор предмета/)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Крутить колесо' }))
+    expect(backend.requests.some(({ url }) => url.endsWith('/steps/14/spin'))).toBe(true)
+  })
+
   it('shows a saved item receipt in place of the next wheel', async () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
@@ -264,7 +280,7 @@ describe('editing own reviews', () => {
     await user.clear(field)
     await user.type(field, 'Исправленный обзор второго ивента')
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
-    expect(await screen.findByText('Исправленный обзор второго ивента')).toBeInTheDocument()
+    expect(await screen.findByText('Исправленный обзор второго ивента', { selector: 'p' })).toBeInTheDocument()
     const patches = backend.requests.filter((r) => r.method === 'PATCH')
     expect(patches).toEqual([{ method: 'PATCH', url: '/api/events/other/playthroughs/70/review', body: { review: 'Исправленный обзор второго ивента' } }])
     expect((first.turn?.playthrough ?? first.history[0]!).review).toBe('Обзор первого ивента')
@@ -389,8 +405,10 @@ describe('my turn', () => {
   it('spins the wheel, animates to the server result and shows the next step', async () => {
     const backend = setup(alice)
     await joinAs(backend, alice)
-    const wheel = { kind: 'items', sectors: [{ label: 'Зарплата', weight: 1, kind: 'effect', defId: 'opaaa' }, { label: 'Парашют', weight: 1, kind: 'bonus', defId: 'parachute' }] }
-    let current = view(turn([step(11, 'spin_items'), step(12, 'spin_game'), step(13, 'play')], { wheel }))
+    const wheel = { kind: 'items', sectors: [{ label: 'Зарплата', weight: 1, kind: 'effect', defId: 'opaaa' }, { label: 'Парашют', weight: 3, kind: 'bonus', defId: 'parachute' }] }
+    let current = view(turn([step(11, 'spin_items'), step(12, 'spin_game'), step(13, 'play')], {
+      wheel: { ...wheel, sectors: wheel.sectors.map((sector) => ({ ...sector, label: 'Старый снимок' })) },
+    }))
     const after = view(turn([step(11, 'spin_items', { done: true, result: 'Зарплата' }), step(12, 'spin_game'), step(13, 'play')], { items: [opaaa] }))
     backend.on('GET', /\/players\/2$/, () => current)
     backend.on('POST', /\/steps\/11\/spin$/, () => {
@@ -403,6 +421,12 @@ describe('my turn', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Крутить колесо' }))
     expect(await screen.findByText('Крутится…')).toBeInTheDocument()
+    const rotor = screen.getByTestId('wheel-rotor')
+    const ticker = screen.getByTestId('wheel-ticker')
+    rotor.style.transform = 'matrix(0.5, -0.866, 0.866, 0.5, 0, 0)' // 60° under the pointer
+    await vi.waitFor(() => expect(ticker).toHaveTextContent('Зарплата'))
+    rotor.style.transform = 'matrix(-0.5, -0.866, 0.866, -0.5, 0, 0)' // 120°, inside the heavier sector
+    await vi.waitFor(() => expect(ticker).toHaveTextContent('Парашют'))
     // A live refetch in the middle of the spin does not give the result away.
     await act(() => queryClient.invalidateQueries())
     await act(() => new Promise((r) => setTimeout(r, 50))) // let the new data render
@@ -411,6 +435,7 @@ describe('my turn', () => {
     fireEvent.animationEnd(screen.getByTestId('wheel-rotor'))
 
     expect(await screen.findByText('Выпало: Зарплата')).toHaveFocus()
+    expect(screen.queryByTestId('wheel-ticker')).not.toBeInTheDocument()
     expect(screen.getByText('Выпало: Зарплата')).toHaveRole('status') // the page has another status region: the connection notice
     expect(screen.getByText('Уже выпало: Зарплата')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Зарплата' })).toBeInTheDocument() // the item on the game
@@ -775,6 +800,49 @@ describe('my turn', () => {
     expect(within(card).queryByRole('button', { name: 'Отправить результат' })).not.toBeInTheDocument()
   })
 
+  it.each([alice, judge])('locks the Vampirism target on $name’s own board through reload and confirmation', async (owner) => {
+    const backend = setup(owner)
+    await joinAs(backend, owner)
+    await backend.fetch('/api/events/lbr/join', { method: 'POST' })
+    const target = owner.id === alice.id ? judge : alice
+    if (target.id === judge.id) {
+      backend.setMe(judge)
+      await backend.fetch('/api/events/lbr/join', { method: 'POST' })
+      backend.setMe(owner)
+    }
+    const opponent: FieldView = { name: 'opponent', label: 'Цель', type: 'player', by: 'player', optional: false, value: null }
+    const vampirism: ItemView = { ...opaaa, id: 61, defId: 'vampirism', kind: 'bonus', name: 'Вампиризм', needsConfirm: true, fields: [opponent] }
+    const playing = (item: ItemView) => view(turn([step(13, 'play')], { items: [item] }), { player: owner })
+    let current = playing(vampirism)
+    backend.on('GET', /\/players\/[12]$/, () => current)
+    backend.on('POST', /\/items\/61\/input$/, () => {
+      current = playing({ ...vampirism, locked: true, fields: [{ ...opponent, value: target.id }] })
+    })
+    vi.stubGlobal('fetch', backend.fetch)
+    const user = userEvent.setup()
+    const open = () => renderApp('/e/lbr/play')
+    const card = async () => (await screen.findByRole('heading', { name: 'Вампиризм' })).closest('article')!
+    open()
+    const active = await card()
+    await user.selectOptions(within(active).getByRole('combobox', { name: 'Цель' }), String(target.id))
+    await user.click(within(active).getByRole('button', { name: /Отправить результат|Сохранить/ }))
+    await vi.waitFor(() => expect(within(active).queryByRole('combobox')).not.toBeInTheDocument())
+    expect(active).toHaveTextContent(`Цель: ${target.name}`)
+    expect(backend.requests.find((r) => r.url.endsWith('/items/61/input'))).toMatchObject({
+      method: 'POST', body: { values: { opponent: target.id } },
+    })
+
+    cleanup()
+    current = playing({ ...current.turn!.items[0]!, confirmed: true })
+    const { queryClient } = open()
+    const reloaded = await card()
+    expect(reloaded).toHaveTextContent(`Цель: ${target.name}`)
+    expect(within(reloaded).queryByRole('combobox')).not.toBeInTheDocument()
+    current = playing({ ...current.turn!.items[0]!, locked: false, confirmed: false, rejected: true })
+    await act(() => queryClient.invalidateQueries())
+    expect(await within(reloaded).findByRole('combobox', { name: 'Цель' })).toHaveValue(String(target.id))
+  })
+
   // The server reads the owner's unticked box as «no»; the form must not send
   // it, or a judge's save would answer for the player (issue #11).
   it('does not send an untouched yes/no field', async () => {
@@ -966,7 +1034,7 @@ describe('item fields', () => {
     await joinAs(backend, judge)
     let current = dendy
     backend.on('GET', /\/players\/2$/, () => view(turn([step(11, 'spin_items')], { items: [current] }), { canAct: false }))
-    backend.on('POST', /\/items\/56\/input$/, () => {
+    backend.on('PATCH', /\/items\/56\/input$/, () => {
       current = { ...dendy, fields: [levels, { ...verdict, value: 'Засчитано' }] }
       return undefined
     })
@@ -1185,7 +1253,7 @@ describe('judge decisions', () => {
     const entry: QueueEntry = { ...gameEntry(), kind: 'item', id: 50, playthrough: null, item: { ...opaaa, needsConfirm: true, fields: [{ name: 'levels', label: 'Уровни', type: 'int', by: 'player', optional: false, value: 1 }] } }
     let queue = [entry]
     backend.on('GET', /\/queue$/, () => queue)
-    backend.on('POST', /\/items\/50\/input$/, (body) => {
+    backend.on('PATCH', /\/items\/50\/input$/, (body) => {
       entry.item!.fields[0]!.value = (body as { values: { levels: number } }).values.levels
     })
     backend.on('POST', /\/items\/50\/confirm$/, () => { queue = []; return undefined })
@@ -1229,7 +1297,7 @@ describe('judge decisions', () => {
     let queue = [entry]
     let failConfirm = true
     backend.on('GET', /\/queue$/, () => queue)
-    backend.on('POST', /\/items\/50\/input$/, (body) => {
+    backend.on('PATCH', /\/items\/50\/input$/, (body) => {
       entry.item!.fields[0]!.value = (body as { values: { levels: number } }).values.levels
     })
     backend.on('POST', /\/items\/50\/confirm$/, () => { queue = []; return undefined })
@@ -1282,7 +1350,7 @@ describe('judge decisions', () => {
     const entry: QueueEntry = { ...gameEntry(), kind: 'item', id: 50, playthrough: null, item: { ...opaaa, needsConfirm: true, fields: [{ name: 'stake', label: 'Ставка', type: 'int', by: 'judge', optional: false, value: 1 }] } }
     let queue = [entry]
     backend.on('GET', /\/queue$/, () => queue)
-    backend.on('POST', /\/items\/50\/input$/, () => undefined)
+    backend.on('PATCH', /\/items\/50\/input$/, () => undefined)
     backend.on('POST', /\/items\/50\/confirm$/, () => { queue = []; return undefined })
     vi.stubGlobal('fetch', backend.fetch)
     const user = userEvent.setup()
@@ -1293,8 +1361,8 @@ describe('judge decisions', () => {
     expect(screen.queryByRole('button', { name: 'Сохранить' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Подтвердить' }))
     expect(await screen.findByText('Очередь заявок пуста.')).toBeInTheDocument()
-    const requests = backend.requests.filter((r) => r.method === 'POST')
-    expect(requests.map((r) => r.url.split('/').pop())).toEqual(['input', 'confirm'])
+    const requests = backend.requests.filter((r) => r.url.includes('/items/50/'))
+    expect(requests.map((r) => `${r.method} ${r.url.split('/').pop()}`)).toEqual(['PATCH input', 'POST confirm'])
     expect(requests[0]?.body).toEqual({ values: { stake: 7 } })
   })
 
@@ -1303,7 +1371,7 @@ describe('judge decisions', () => {
     backend.setMe(judge)
     const entry: QueueEntry = { ...gameEntry(), kind: 'item', id: 50, playthrough: null, item: { ...opaaa, needsConfirm: true, fields: [{ name: 'stake', label: 'Ставка', type: 'int', by: 'judge', optional: false, value: 1 }] } }
     backend.on('GET', /\/queue$/, () => [entry])
-    backend.on('POST', /\/items\/50\/input$/, () => { throw new TypeError('Failed to fetch') })
+    backend.on('PATCH', /\/items\/50\/input$/, () => { throw new TypeError('Failed to fetch') })
     vi.stubGlobal('fetch', backend.fetch)
     const user = userEvent.setup()
     renderApp('/e/lbr/judge')

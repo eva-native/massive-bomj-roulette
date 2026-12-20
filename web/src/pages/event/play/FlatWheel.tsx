@@ -1,16 +1,18 @@
-import { useLayoutEffect, useRef, type CSSProperties } from 'react'
+import { useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react'
 import type { Sector } from '@/api/types.gen'
+import { WheelTicker } from '@/components/WheelTicker'
 import { slices } from '@/lib/wheel'
 import { useTheme } from '@/lib/displayPrefs'
 
 const radians = (degrees: number) => (degrees - 90) * Math.PI / 180
 
-export function FlatWheel({ sectors, name, target, spinning, seconds, onStop }: {
-  sectors: Sector[]; name: string; target?: number; spinning: boolean; seconds: number; onStop: () => void
+export function FlatWheel({ sectors, name, target, spinning, seconds, icons, onStop }: {
+  sectors: Sector[]; name: string; target?: number; spinning: boolean; seconds: number
+  icons?: Record<string, string>; onStop: () => void
 }) {
   const [theme] = useTheme()
   const canvas = useRef<HTMLCanvasElement>(null)
-  const parts = slices(sectors)
+  const parts = useMemo(() => slices(sectors), [sectors])
   const part = target === undefined ? undefined : parts[target]
   const stop = part ? (360 - (part.start + part.end) / 2) % 360 : 0
   const angle = `${(seconds <= 1.4 ? 4 : 7) * 360 + stop}deg`
@@ -103,6 +105,7 @@ export function FlatWheel({ sectors, name, target, spinning, seconds, onStop }: 
   }, [spinning, seconds])
 
   return <div className="relative mx-auto w-[calc(100%-1rem)] max-w-[420px] min-w-[min(100%,260px)] py-2">
+    {spinning && <WheelTicker rotor={canvas} parts={parts} turning={spinning} icons={icons} />}
     <div role="img" aria-label={`${name}, ${sectors.length} секторов`} className="relative aspect-square">
       <canvas ref={canvas} data-testid="wheel-rotor" className={`block size-full ${spinning ? 'wheel-spin' : ''}`}
         style={spinning ? { '--wheel-to': angle, '--wheel-duration': `${seconds}s` } as CSSProperties : { transform: `rotate(${stop}deg)` }}

@@ -114,6 +114,52 @@ func TestAceDaysAndExclusiveHolder(t *testing.T) {
 	}
 }
 
+func TestGrantAceStartsClockAndRefusesSecondHolder(t *testing.T) {
+	sc := newScenario(t)
+	a, b := sc.player("Алиса"), sc.player("Боб")
+	sc.spin(a, "putin_vote")
+	before := time.Now()
+	ace, err := sc.e.GrantItem(sc.s, sc.judge, a, "pocket_ace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct{ Received time.Time }
+	if err := json.Unmarshal(ace.State, &state); err != nil {
+		t.Fatal(err)
+	}
+	if ace.Placement != game.PlacePocket || state.Received.Before(before) || sc.item(a, "putin_vote").Finished {
+		t.Fatalf("grant did not initialize a pocket ace independently: %+v, %+v", ace, state)
+	}
+	_, err = sc.e.GrantItem(sc.s, sc.judge, b, "pocket_ace")
+	expectErr(t, err, game.ErrNotAllowed)
+	sc.expectTotal(b, 0)
+	sc.mustUse(a, "pocket_ace")
+	sc.expectTotal(a, 1)
+	if _, err := sc.e.GrantItem(sc.s, sc.judge, b, "pocket_ace"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGameChoiceClosesGrantsEvenWhenUndone(t *testing.T) {
+	sc := newScenario(t)
+	a := sc.player("Алиса")
+	portal := sc.addGame("Portal", 10, 90, 2024, a)
+	spinItems(sc, a, "lucky_wheel", "ne_shturm", "ne_shturm")
+	sc.mustUse(a, "lucky_wheel")
+	if _, err := sc.e.GrantItem(sc.s, sc.judge, a, "babina"); err != nil {
+		t.Fatal(err)
+	}
+	sc.choose(a, portal.ID)
+	_, err := sc.e.GrantItem(sc.s, sc.judge, a, "retro_vibe")
+	expectErr(t, err, game.ErrTooLate)
+	if _, err := sc.e.UndoLastStep(sc.s, sc.judge, a); err != nil {
+		t.Fatal(err)
+	}
+	sc.roundTrip()
+	_, err = sc.e.GrantItem(sc.s, sc.judge, a, "retro_vibe")
+	expectErr(t, err, game.ErrTooLate)
+}
+
 func TestChoosingItemsHonorsWheelAndRunsMechanics(t *testing.T) {
 	sc := newScenario(t)
 	a := sc.player("Алиса")

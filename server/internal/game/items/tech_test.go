@@ -63,6 +63,8 @@ func TestTechDropDoesNotUseUpMultiGameItems(t *testing.T) {
 	sc.clearItemSpins(a)
 	sc.spin(a, "G2")
 	sc.play(a, game.OutcomeTech, 0)
+	_, err := sc.e.GrantItem(sc.s, sc.judge, a, "no_step_back")
+	expectErr(t, err, game.ErrNotAllowed)
 	sc.spin(a, "G3")
 
 	// G2 does not count: the chain is G1, G3 and has room for one more.
@@ -70,6 +72,42 @@ func TestTechDropDoesNotUseUpMultiGameItems(t *testing.T) {
 	if len(nsb.Chain) != 2 {
 		t.Fatalf("chain = %v, want 2 games", nsb.Chain)
 	}
+	sc.play(a, game.OutcomeCompleted, 10)
+	if slices.Contains(sc.wheel(a), "no_step_back") {
+		t.Fatal("technical drop prematurely ended the chain")
+	}
+	sc.clearItemSpins(a)
+	sc.spin(a, "G4")
+	sc.play(a, game.OutcomeCompleted, 10)
+	sc.spin(a, "no_step_back")
+}
+
+func TestGrantedMovieReportKeepsItsOriginAfterTechDrop(t *testing.T) {
+	sc := newScenario(t)
+	a := sc.player("Алиса")
+	sc.addGame("G1", 10, 80, 2015, a)
+	sc.addGame("G2", 10, 80, 2015, a)
+	sc.clearItemSpins(a)
+	item, err := sc.e.GrantItem(sc.s, sc.judge, a, "babina")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc.spin(a, "G1")
+	if _, _, err := sc.e.Wheel(sc.s, a, sc.step(a).ID); sc.step(a).Kind != game.StepSpinMovie || err != game.ErrEmptyWheel {
+		t.Fatalf("empty movie wheel did not wait: %v", err)
+	}
+	sc.s.AddMovie(game.Movie{Title: "Шрек", AddedBy: a})
+	sc.spin(a, "Шрек")
+	watchID, turnID := sc.step(a).ID, sc.s.CurrentTurn(a).ID
+	sc.watch(a, 8, "Отзыв")
+	sc.play(a, game.OutcomeTech, 0)
+	sc.roundTrip()
+	origin, watch := game.MovieReportStep(sc.s, sc.s.Item(item.ID))
+	if origin == nil || watch == nil || origin.ID != turnID || watch.ID != watchID {
+		t.Fatalf("lost manually granted movie report after tech. drop: %+v, %+v", origin, watch)
+	}
+	sc.spin(a, "G2")
+	sc.expectSteps(a, game.StepPlay)
 }
 
 func TestRecordPointsAreAnEventSetting(t *testing.T) {

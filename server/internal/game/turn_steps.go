@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// CurrentStep skips unfinished steps belonging to suppressed items. Keeping
-// the original steps lets a rewind restore them if it removes the blocker.
+// CurrentStep skips empty item wheels and steps belonging to suppressed items.
+// Keeping the latter lets a rewind restore them if it removes the blocker.
 func (e *Engine) CurrentStep(s *State, t *Turn) *Step {
 	return e.on(s).nextStep(t)
 }
@@ -30,6 +30,9 @@ func (e *Engine) StepAvailable(s *State, t *Turn, st *Step) bool {
 }
 
 func (r *run) stepAvailable(t *Turn, st *Step) bool {
+	if st.Skipped || r.emptyItemStep(t, st) {
+		return false
+	}
 	it := r.s.Item(st.CreatedBy)
 	if it == nil {
 		return true
@@ -40,6 +43,39 @@ func (r *run) stepAvailable(t *Turn, st *Step) bool {
 	}
 	return !r.blocked(it, r.turnItems(t)) &&
 		(!r.def(it).BorrowsGamePool || r.gamePoolItem(t) == it)
+}
+
+func (r *run) emptyItemStep(t *Turn, st *Step) bool {
+	switch st.Kind {
+	case StepSpinItems:
+		return len(r.itemChoices(t, WheelItems)) == 0
+	case StepSpinDrop:
+		return len(r.itemChoices(t, WheelDrops)) == 0
+	case StepChooseItem:
+		return len(r.e.ItemOptions(r.s, t, st)) == 0
+	}
+	return false
+}
+
+// SkipEmptyItemSteps commits empty steps passed on the way to the current
+// step, so a later settings change can't put them back in front of the player.
+func (e *Engine) SkipEmptyItemSteps(s *State, t *Turn) bool {
+	if t == nil || e.PendingReceipt(s, t) != nil {
+		return false
+	}
+	r := e.on(s)
+	current := r.nextStep(t)
+	changed := false
+	for _, st := range t.Steps {
+		if st == current {
+			break
+		}
+		if !st.Done && !st.Skipped && r.emptyItemStep(t, st) {
+			st.Skipped = true
+			changed = true
+		}
+	}
+	return changed
 }
 
 // A forced game choice is only available while the effect that activated its
@@ -190,14 +226,28 @@ func (e *Engine) WatchMovie(s *State, actor PlayerID, stepID int64, rating int, 
 // MovieReportStep finds the original turn and step even after the item moves
 // to another turn on a technical drop.
 func MovieReportStep(s *State, it *Item) (*Turn, *Step) {
-	turnID := it.TurnID
 	if sp := s.Spin(it.SpinID); sp != nil {
-		turnID = sp.TurnID
+		return watchStepInTurn(s.Turn(sp.TurnID), it.ID)
 	}
-	t := s.Turn(turnID)
+	turn, step := watchStepInTurn(s.Turn(it.TurnID), it.ID)
+	if step != nil || it.MovieReport == nil {
+		return turn, step
+	}
+	// A grant has no spin to identify its original turn after a technical drop.
+	for _, t := range s.Turns {
+		if t.Player == it.Player && t.ID != it.TurnID {
+			if turn, st := watchStepInTurn(t, it.ID); st != nil {
+				return turn, st
+			}
+		}
+	}
+	return nil, nil
+}
+
+func watchStepInTurn(t *Turn, itemID int64) (*Turn, *Step) {
 	if t != nil {
 		i := slices.IndexFunc(t.Steps, func(st *Step) bool {
-			return st.CreatedBy == it.ID && st.Kind == StepWatchMovie
+			return st.CreatedBy == itemID && st.Kind == StepWatchMovie
 		})
 		if i >= 0 {
 			return t, t.Steps[i]

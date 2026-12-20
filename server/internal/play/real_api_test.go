@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -207,6 +208,165 @@ func TestConcurrentGrantIsOnePocketItem(t *testing.T) {
 	export, err := f.play.Export(f.ctx, "lbr", f.admin)
 	if err != nil || !strings.Contains(string(export), req.Reason) {
 		t.Fatalf("grant audit missing: %v", err)
+	}
+}
+
+func TestGrantAllKindsAndPreserveIndependentSteps(t *testing.T) {
+	f := newFixture(t)
+	f.addGame(f.bob, "Portal", 10, 90, 2024)
+	event, err := f.events.Get(f.ctx, "lbr", f.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event.Settings.Weights["borrow_game"] = 0
+	if _, err := f.events.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &event.Settings}); err != nil {
+		t.Fatal(err)
+	}
+	defs, err := f.events.Items(f.ctx, "lbr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range defs {
+		if !d.Grantable {
+			t.Fatalf("non-archived definition not available for grant: %+v", d)
+		}
+	}
+	f.spin(f.alice, "opaaa")
+	grant := func(n string, target int64, def string) api.GrantItemRequest {
+		return api.GrantItemRequest{
+			RequestID:    "32ad7502-b100-4161-a472-9391f4bd547" + n,
+			TargetUserID: target, DefID: def, Reason: "Выдано по решению судьи",
+		}
+	}
+	give := func(req api.GrantItemRequest, placement string) api.GrantItemResponse {
+		t.Helper()
+		out, created, err := f.play.GrantItem(f.ctx, "lbr", f.admin, req)
+		if err != nil || !created || out.Item.Placement != placement {
+			t.Fatalf("grant %s = %+v, created %v, %v", req.DefID, out, created, err)
+		}
+		return out
+	}
+	borrow := grant("1", f.alice.ID, "borrow_game")
+	first := give(borrow, "pending")
+	give(grant("2", f.alice.ID, "retro_vibe"), "pending")
+	give(grant("3", f.bob.ID, "smuta"), "pending")
+	if _, _, err := f.play.GrantItem(f.ctx, "lbr", f.admin, grant("4", f.bob.ID, "smuta")); !errors.Is(err, events.ErrConflict) {
+		t.Fatalf("duplicate once-per-player grant = %v", err)
+	}
+	if _, _, err := f.play.GrantItem(f.ctx, "lbr", f.admin, grant("5", f.alice.ID, "johnny")); err == nil {
+		t.Fatal("archived grant succeeded")
+	}
+	if _, _, err := f.play.GrantItem(f.ctx, "lbr", f.admin, grant("6", f.admin.ID, "parachute")); !errors.Is(err, events.ErrConflict) {
+		t.Fatalf("nonparticipant grant = %v", err)
+	}
+	if err := f.play.UndoStep(f.ctx, "lbr", f.admin, f.alice.ID); err != nil {
+		t.Fatal(err)
+	}
+	turn := f.view(f.alice).Turn
+	if turn.Receipt != nil || len(turn.Items) != 2 || len(turn.Steps) != 6 || turn.Steps[3].Kind != "choose_player" {
+		t.Fatalf("undo removed an independent item or step: %+v", turn)
+	}
+	for range 3 {
+		f.spin(f.alice, "ne_shturm")
+	}
+	choice := f.view(f.alice).Turn.Current
+	if choice.Kind != "choose_player" {
+		t.Fatalf("expected the granted effect's choice: %+v", choice)
+	}
+	if _, err := f.play.Choose(f.ctx, "lbr", f.alice, choice.ID, f.bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	turn = f.spin(f.alice, "Portal").View.Turn
+	if turn.Current.Kind != "play" || !slices.ContainsFunc(turn.Items, func(item api.ItemView) bool {
+		return item.DefID == "retro_vibe" && item.Placement == "attached"
+	}) {
+		t.Fatalf("granted debuff wasn't attached: %+v", turn)
+	}
+	give(grant("7", f.alice.ID, "parachute"), "pocket")
+	if _, _, err := f.play.GrantItem(f.ctx, "lbr", f.admin, grant("8", f.alice.ID, "borrow_game")); !errors.Is(err, events.ErrConflict) || !strings.Contains(err.Error(), "до первой крутки или выбора игры") {
+		t.Fatalf("late effect grant = %v", err)
+	}
+	again, created, err := f.play.GrantItem(f.ctx, "lbr", f.admin, borrow)
+	if err != nil || created || !reflect.DeepEqual(first, again) {
+		t.Fatalf("grant retry after gameplay started = %+v, %v, %v; want %+v", again, created, err, first)
+	}
+	raw, err := f.play.Export(f.ctx, "lbr", f.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export exportDoc
+	if err := json.Unmarshal(raw, &export); err != nil {
+		t.Fatal(err)
+	}
+	if len(export.Grants) != 4 || len(export.State.Spins) != 5 || !slices.ContainsFunc(export.Grants, func(g exportGrant) bool {
+		var saved api.GrantItemRequest
+		return json.Unmarshal(g.Request, &saved) == nil && saved == borrow
+	}) || !slices.ContainsFunc(export.Activity, func(a api.ActivityEntry) bool {
+		return a.ID == first.ActivityID && a.Kind == "grant_item" && strings.Contains(a.Message, first.Item.Name)
+	}) {
+		t.Fatalf("grant export/journal missing or grant recorded as a spin: %s", raw)
+	}
+}
+
+func TestSettingsSkipEmptyItemStepsOnSavedTurn(t *testing.T) {
+	f := newFixture(t)
+	leg := f.addGame(f.alice, "Portal", 10, 90, 2024)
+	req := api.GrantItemRequest{
+		RequestID: "32ad7502-b100-4161-a472-9391f4bd547b", TargetUserID: f.alice.ID,
+		DefID: "pick_item", Reason: "Проверка ручного выбора",
+	}
+	pick, _, err := f.play.GrantItem(f.ctx, "lbr", f.admin, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := f.play.Use(f.ctx, "lbr", f.alice, pick.Item.ID)
+	if err != nil || view.Turn.Current.Kind != "choose_item" || len(view.Turn.Current.Options) == 0 {
+		t.Fatalf("manual item choice = %+v, %v", view.Turn, err)
+	}
+	choice := view.Turn.Current
+	settings := api.EventSettings{}
+	update := func() {
+		t.Helper()
+		if _, err := f.events.Update(f.ctx, f.admin, "lbr", api.UpdateEventRequest{Settings: &settings}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range f.play.eng.Catalog().All() {
+		if !d.Retired {
+			settings.Disabled = append(settings.Disabled, d.ID)
+		}
+	}
+	update()
+	if _, err := f.play.Choose(f.ctx, "lbr", f.alice, choice.ID, choice.Options[0].ID); !errors.Is(err, events.ErrConflict) {
+		t.Fatalf("outdated empty item choice = %v", err)
+	}
+	if turn := f.view(f.bob).Turn; turn.Current.Kind != "spin_game" || turn.Wheel != nil || turn.Waiting == "" {
+		t.Fatalf("empty game wheel should wait at the game step: %+v", turn)
+	}
+	settings.Disabled = slices.DeleteFunc(settings.Disabled, func(id string) bool { return id == "ne_shturm" })
+	update()
+	if turn := f.view(f.alice).Turn; turn.Current.Kind != "spin_game" || len(turn.Steps) != 2 || turn.Wheel.Sectors[0].Label != leg.Title {
+		t.Fatalf("empty steps returned after settings changed: %+v", turn)
+	}
+	turn := f.spin(f.alice, leg.Title).View.Turn
+	rating := 6
+	if _, err := f.play.Finish(f.ctx, "lbr", f.alice, turn.Current.ID, api.FinishRequest{Outcome: "dropped", Hours: 5, Review: "Обзор", Rating: &rating}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.play.ConfirmGame(f.ctx, "lbr", f.admin, turn.Playthrough.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if turn := f.view(f.alice).Turn; turn.Current.Kind != "spin_game" || len(turn.Steps) != 2 {
+		t.Fatalf("empty drop wheel should be skipped even with an effect enabled: %+v", turn)
+	}
+	acts, err := f.play.Activity(f.ctx, "lbr", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, act := range acts {
+		if act.Spin != nil && act.Spin.Wheel.Kind != "games" {
+			t.Fatalf("unexpected synthetic spin: %+v", act)
+		}
 	}
 }
 
