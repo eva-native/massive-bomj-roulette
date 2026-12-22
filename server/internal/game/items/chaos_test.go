@@ -195,9 +195,9 @@ func act(t *testing.T, e *game.Engine, s *game.State, rnd *rand.Rand, p, judge g
 func fillInput(e *game.Engine, s *game.State, rnd *rand.Rand, it *game.Item, p, judge game.PlayerID, ok func(error)) {
 	d := e.Catalog().Def(it.DefID)
 	for _, f := range d.Input {
-		actor := p
+		set, actor := e.SetInput, p
 		if f.By == game.RoleJudge {
-			actor = judge
+			set, actor = e.EditItemInput, judge
 		}
 		var v any
 		switch f.Type {
@@ -218,7 +218,7 @@ func fillInput(e *game.Engine, s *game.State, rnd *rand.Rand, it *game.Item, p, 
 		case game.FieldPlayers:
 			v = []any{float64(s.Players[0].ID)}
 		}
-		ok(e.SetInput(s, actor, it.ID, map[string]any{f.Name: v}))
+		ok(set(s, actor, it.ID, map[string]any{f.Name: v}))
 	}
 }
 

@@ -69,11 +69,12 @@ export function PlayerBoard({ event, view: live }: { event: EventDetail; view: P
   const active = event.status === 'active'
   const own = me?.id === view.player.id
   const ownParticipant = own && Boolean(event.me?.isParticipant)
-  // Judges may fill any field; the owner fills player fields; others only look.
   const queue = useQueue(event.slug, isJudge && active)
   const decision = isJudge && active && turn?.waiting
     ? queue.data?.find((e) => e.kind === 'playthrough' && e.id === turn.playthrough?.id) : undefined
-  const editAs = !active || rolling ? null : isJudge ? 'judge' : ownParticipant && !turn?.receipt ? 'player' : null
+  const editAs = !active || rolling || !me ? null
+    : ownParticipant ? (turn?.receipt ? null : 'player')
+    : isJudge ? 'judge' : null
   const canUse = active && ownParticipant && Boolean(turn) && !turn?.receipt && !rolling
   const { data: games } = useGames(event.slug)
   const items = useItems(event.slug).data ?? []

@@ -132,14 +132,14 @@ func TestInputPointsForTwoPlayersAfterRoundTrip(t *testing.T) {
 			t.Errorf("input %v was accepted", bad)
 		}
 	}
-	if err := e.SetInput(s, 3, it.ID, map[string]any{"late": []any{"x"}}); !errors.Is(err, ErrBadInput) {
+	if err := e.EditItemInput(s, 3, it.ID, map[string]any{"late": []any{"x"}}); !errors.Is(err, ErrBadInput) {
 		t.Errorf("bad player list accepted: %v", err)
 	}
 
 	if err := e.SetInput(s, 1, it.ID, map[string]any{"opponent": 2, "proof": " https://youtu.be/x "}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.SetInput(s, 3, it.ID, map[string]any{"won": true, "stake": 5, "late": []any{1, 2}}); err != nil {
+	if err := e.EditItemInput(s, 3, it.ID, map[string]any{"won": true, "stake": 5, "late": []any{1, 2}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.ConfirmItem(s, 1, it.ID, true, ""); !errors.Is(err, ErrNotJudge) {
@@ -162,7 +162,7 @@ func TestInputPointsForTwoPlayersAfterRoundTrip(t *testing.T) {
 	}
 
 	// Changing the input drops the confirmation.
-	if err := e.SetInput(s, 3, s.Items[0].ID, map[string]any{"won": false}); err != nil {
+	if err := e.EditItemInput(s, 3, s.Items[0].ID, map[string]any{"won": false}); err != nil {
 		t.Fatal(err)
 	}
 	if got := Totals(e.Score(s)); got[1] != 0 {
@@ -193,7 +193,7 @@ func TestInputLockedOnceSentToJudge(t *testing.T) {
 		t.Fatalf("second send: %v", err)
 	}
 	// The judge can always edit; that keeps the lock.
-	if err := e.SetInput(s, 3, it.ID, map[string]any{"won": true}); err != nil {
+	if err := e.EditItemInput(s, 3, it.ID, map[string]any{"won": true}); err != nil {
 		t.Fatal(err)
 	}
 	if !e.InputLocked(s, it.ID) {
@@ -290,8 +290,8 @@ func TestEventSettingsShapeTheItemWheel(t *testing.T) {
 	e, s := testEngine(t)
 	step := s.CurrentTurn(1).CurrentStep().ID
 	s.Settings.Disabled = map[string]bool{"duel": true}
-	if _, _, err := e.Wheel(s, 1, step); !errors.Is(err, ErrEmptyWheel) {
-		t.Fatalf("disabled item still on the wheel: %v", err)
+	if _, _, err := e.Wheel(s, 1, step); !errors.Is(err, ErrWrongStep) {
+		t.Fatalf("empty item wheel is still current: %v", err)
 	}
 	s.Settings.Disabled = nil
 	s.Settings.Weights = map[string]int{"duel": 7}

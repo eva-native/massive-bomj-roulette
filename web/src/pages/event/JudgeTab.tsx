@@ -8,6 +8,7 @@ import { MaxPointGrant, type GrantItemRequest, type GrantPointsRequest, type Que
 import { Button } from '@/components/Button'
 import { Card, ErrorText, Field, Input, Loading, Select, Textarea } from '@/components/ui'
 import { showNotice } from '@/lib/notice'
+import { kindLabels } from '@/lib/items'
 import { plural } from '@/lib/plural'
 import { useEventContext } from './context'
 import { JudgeDecision } from './play/JudgeDecision'
@@ -41,7 +42,7 @@ export function JudgeTab() {
     </section>
     <div className="min-w-0 space-y-6 lg:col-span-4">
       {me && <GrantPoints key={`points:${event.slug}:${me.id}`} userId={me.id} active={active} />}
-      {me && <GrantBonus key={`bonus:${event.slug}:${me.id}`} userId={me.id} active={active} />}
+      {me && <GrantItem key={`item:${event.slug}:${me.id}`} userId={me.id} active={active} />}
       <EventFeed slug={event.slug} members={event.members} judge />
     </div>
   </div>
@@ -154,7 +155,7 @@ function pendingGrant(key: string): GrantItemRequest | undefined {
   } catch { /* No readable saved request. */ }
 }
 
-function GrantBonus({ userId, active }: { userId: number; active: boolean }) {
+function GrantItem({ userId, active }: { userId: number; active: boolean }) {
   const { event } = useEventContext()
   const items = useItems(event.slug, active)
   const grant = useGrantItem(event.slug)
@@ -165,8 +166,8 @@ function GrantBonus({ userId, active }: { userId: number; active: boolean }) {
   const [unresolved, setUnresolved] = useState(() => pendingGrant(key))
   const [storageError, setStorageError] = useState<Error | null>(null)
   const players = event.members.filter((member) => member.isParticipant)
-  const bonuses = items.data?.filter((item) => item.grantable) ?? []
-  const valid = players.some((player) => String(player.userId) === recipient) && bonuses.some((item) => item.id === defId) &&
+  const grantable = items.data?.filter((item) => item.grantable) ?? []
+  const valid = players.some((player) => String(player.userId) === recipient) && grantable.some((item) => item.id === defId) &&
     reason.trim() !== '' && [...reason.trim()].length <= 500
 
   const clearPending = () => {
@@ -177,7 +178,7 @@ function GrantBonus({ userId, active }: { userId: number; active: boolean }) {
     onSuccess: ({ item }) => {
       clearPending()
       setReason('')
-      showNotice(`Выдан бонус «${item.name}»`, 'success')
+      showNotice(`Выдан предмет «${item.name}»`, 'success')
     },
     onError: (error) => {
       // These responses rule out a committed grant with this payload.
@@ -192,7 +193,7 @@ function GrantBonus({ userId, active }: { userId: number; active: boolean }) {
     try {
       sessionStorage.setItem(key, JSON.stringify(req))
     } catch {
-      setStorageError(new Error('Браузер не смог сохранить запрос для безопасного повтора. Бонус не отправлен.'))
+      setStorageError(new Error('Браузер не смог сохранить запрос для безопасного повтора. Предмет не отправлен.'))
       return
     }
     setStorageError(null)
@@ -202,10 +203,10 @@ function GrantBonus({ userId, active }: { userId: number; active: boolean }) {
 
   if (unresolved) {
     const player = players.find((p) => p.userId === unresolved.targetUserId)
-    const bonus = items.data?.find((item) => item.id === unresolved.defId)
+    const definition = items.data?.find((item) => item.id === unresolved.defId)
     return <Card className="space-y-3">
       <h2 className="text-sm font-bold">Незавершённая выдача</h2>
-      <p className="text-sm text-sub">{bonus?.name ?? unresolved.defId} → {player?.displayName ?? player?.name ?? `Игрок #${unresolved.targetUserId}`}</p>
+      <p className="text-sm text-sub">{definition?.name ?? unresolved.defId} → {player?.displayName ?? player?.name ?? `Игрок #${unresolved.targetUserId}`}</p>
       <p className="whitespace-pre-wrap text-sm text-sub">{unresolved.reason}</p>
       <Button disabled={grant.isPending} onClick={() => send(unresolved)}>Повторить отправку</Button>
       <ErrorText error={grant.error} />
@@ -213,7 +214,7 @@ function GrantBonus({ userId, active }: { userId: number; active: boolean }) {
   }
   if (!active) return null
   return <Card className="space-y-3">
-    <h2 className="text-sm font-bold">Выдать бонус</h2>
+    <h2 className="text-sm font-bold">Выдать предмет</h2>
     <form onSubmit={submit} className="space-y-2">
       <Field label="Получатель">
         <Select value={recipient} onChange={(e) => setRecipient(e.target.value)} disabled={grant.isPending}>
@@ -221,16 +222,21 @@ function GrantBonus({ userId, active }: { userId: number; active: boolean }) {
           {players.map((player) => <option key={player.userId} value={player.userId}>{player.displayName ?? player.name}</option>)}
         </Select>
       </Field>
-      <Field label="Бонус">
+      <Field label="Предмет" hint="Бонусы идут в карман. Эффекты и дебаффы можно выдать до первой крутки или выбора игры.">
         <Select value={defId} onChange={(e) => setDefId(e.target.value)} disabled={grant.isPending}>
-          <option value="">Выберите бонус</option>
-          {bonuses.map((bonus) => <option key={bonus.id} value={bonus.id}>{bonus.name}</option>)}
+          <option value="">Выберите предмет</option>
+          {Object.entries(kindLabels).map(([kind, label]) => {
+            const group = grantable.filter((item) => item.kind === kind)
+            return group.length > 0 && <optgroup key={kind} label={label}>
+              {group.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </optgroup>
+          })}
         </Select>
       </Field>
       <Field label="Причина выдачи" hint="До 500 символов, доступна в судейском экспорте">
         <Textarea value={reason} onChange={(e) => setReason(e.target.value)} disabled={grant.isPending} />
       </Field>
-      <Button type="submit" disabled={!valid || grant.isPending}>Выдать в Карман</Button>
+      <Button type="submit" disabled={!valid || grant.isPending}>Выдать</Button>
       <ErrorText error={storageError ?? items.error ?? grant.error} />
     </form>
   </Card>

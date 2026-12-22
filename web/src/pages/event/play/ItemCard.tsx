@@ -133,7 +133,7 @@ export function ItemCard({
 }
 
 function ItemFields({ slug, item, members, editAs, decision }: { decision?: (save: () => Promise<void>) => ReactNode; slug: string; item: ItemView; members: Member[]; editAs: 'player' | 'judge' | null }) {
-  const input = useItemInput(slug)
+  const input = useItemInput(slug, editAs === 'judge')
   // Once sent to the judge, the owner waits for the decision (issue #2).
   const editable = (f: FieldView) => editAs === 'judge' || (editAs === 'player' && f.by === 'player' && !item.locked)
   // Only what the viewer changed is kept here; every other field shows the server's value, so
@@ -143,7 +143,7 @@ function ItemFields({ slug, item, members, editAs, decision }: { decision?: (sav
   const anyEditable = item.fields.some(editable)
 
   const save = async () => {
-    if (decision && Object.keys(edits).length === 0) return
+    if (!anyEditable || (decision && Object.keys(edits).length === 0)) return
     // Every field that holds an answer, and one the viewer emptied (the server clears it then).
     // An untouched blank is not sent: an unticked box would answer «no» for the player (issue #11).
     const sent = Object.fromEntries(item.fields.filter((f) => editable(f) && (!blankValue(valueOf(f)) || f.name in edits)).map((f) => [f.name, valueOf(f)]))

@@ -136,6 +136,96 @@ func waitFor(t *testing.T, lines <-chan string, want string) {
 	}
 }
 
+func TestVampirismTargetLocksOnPlayerAction(t *testing.T) {
+	srv, _ := newTestServer(t)
+	judge := newClient(t, srv.URL, "Alice")
+	bob := newClient(t, srv.URL, "Bob")
+	other := newClient(t, srv.URL, "Charlie")
+	const event = "/api/events/vampirism"
+	var ev api.EventDetail
+	judge.do("POST", "/api/events", api.CreateEventRequest{Title: "ЛБР", Slug: "vampirism"}, http.StatusCreated, &ev)
+	judge.do("POST", event+"/join", nil, http.StatusOK, nil)
+	bob.do("POST", event+"/join", nil, http.StatusOK, nil)
+	other.do("POST", event+"/join", nil, http.StatusOK, &ev)
+	ids := map[string]int64{}
+	for _, m := range ev.Members {
+		ids[m.Name] = m.UserID
+	}
+	var defs []api.ItemDef
+	judge.do("GET", event+"/items", nil, http.StatusOK, &defs)
+	for _, d := range defs {
+		if d.ID != "vampirism" {
+			ev.Settings.Disabled = append(ev.Settings.Disabled, d.ID)
+		}
+	}
+	judge.do("PATCH", event, api.UpdateEventRequest{Settings: &ev.Settings}, http.StatusOK, nil)
+
+	for _, tc := range []struct {
+		name, target string
+		owner        *client
+	}{
+		{"Bob", "Alice", bob},
+		{"Alice", "Bob", judge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner := *tc.owner
+			owner.t = t
+			board := event + "/players/" + itoa(ids[tc.name])
+			var view api.PlayerView
+			owner.do("POST", event+"/games", api.GameInput{Title: tc.name + "'s game", HLTBHours: 10, Rating: 80, Year: 2015}, http.StatusCreated, nil)
+			owner.do("GET", board, nil, http.StatusOK, &view)
+			for view.Turn.Current.Kind == "spin_items" {
+				view = spinAndReceive(&owner, event, view.Turn.Current.ID)
+			}
+			view = spinAndReceive(&owner, event, view.Turn.Current.ID)
+			item := event + "/items/" + itoa(view.Pocket[0].ID)
+			owner.do("POST", item+"/use", nil, http.StatusOK, nil)
+			original := api.InputRequest{Values: map[string]any{"opponent": ids[tc.target]}}
+			replacement := api.InputRequest{Values: map[string]any{"opponent": ids["Charlie"]}}
+			owner.do("POST", item+"/input", original, http.StatusNoContent, nil)
+			checkTarget := func(target int64) {
+				t.Helper()
+				owner.do("GET", board, nil, http.StatusOK, &view)
+				got := view.Turn.Items[0]
+				if got.Fields[0].Value != float64(target) || !got.Locked {
+					t.Fatalf("reloaded item = %+v, want locked target %d", got, target)
+				}
+			}
+			owner.do("POST", item+"/input", replacement, http.StatusConflict, nil)
+			checkTarget(ids[tc.target])
+			var before, confirmed, after []api.LeaderboardRow
+			owner.do("GET", event+"/leaderboard", nil, http.StatusOK, &before)
+			judge.do("POST", item+"/confirm", api.ConfirmRequest{Accept: true}, http.StatusNoContent, nil)
+			owner.do("GET", event+"/leaderboard", nil, http.StatusOK, &confirmed)
+			owner.do("POST", item+"/input", replacement, http.StatusConflict, nil)
+			checkTarget(ids[tc.target])
+			owner.do("GET", event+"/leaderboard", nil, http.StatusOK, &after)
+			points := func(rows []api.LeaderboardRow, name string) int {
+				t.Helper()
+				for _, row := range rows {
+					if row.Player.Name == name {
+						return row.Points
+					}
+				}
+				t.Fatalf("no leaderboard entry for %s", name)
+				return 0
+			}
+			for name, delta := range map[string]int{tc.name: 3, tc.target: -3, "Charlie": 0} {
+				want := points(before, name) + delta
+				if got := points(confirmed, name); got != want || points(after, name) != want {
+					t.Fatalf("%s's confirmed score = %d, after refused input = %d; want %d", name, got, points(after, name), want)
+				}
+			}
+			bob.do("PATCH", item+"/input", replacement, http.StatusForbidden, nil)
+			judge.do("PATCH", item+"/input", replacement, http.StatusNoContent, nil)
+			checkTarget(ids["Charlie"])
+			judge.do("POST", item+"/confirm", api.ConfirmRequest{Accept: false}, http.StatusNoContent, nil)
+			owner.do("POST", item+"/input", original, http.StatusNoContent, nil)
+			checkTarget(ids[tc.target])
+		})
+	}
+}
+
 func TestGameRejectionReasonAPI(t *testing.T) {
 	srv, _ := newTestServer(t)
 	judge := newClient(t, srv.URL, "Alice")

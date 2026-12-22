@@ -284,8 +284,17 @@ func (s *Service) load(ctx context.Context, q *db.Queries, slug string, viewer *
 				ss.dirty = ss.dirty || created
 			}
 		}
+		s.skipEmptyItemSteps(ss)
 	}
 	return ss, nil
+}
+
+func (s *Service) skipEmptyItemSteps(ss *session) {
+	for _, p := range ss.st.Players {
+		if !p.Former && s.eng.SkipEmptyItemSteps(ss.st, ss.st.CurrentTurn(p.ID)) {
+			ss.dirty = true
+		}
+	}
 }
 
 // addFormerPlayers keeps players who left the event but have played, so
@@ -395,21 +404,13 @@ func (s *Service) write(ctx context.Context, slug string, viewer *auth.User, fn 
 	if ss.skipWrite {
 		return nil
 	}
+	s.skipEmptyItemSteps(ss)
 	for id, proof := range proofs {
 		if ss.st.Playthrough(id) == nil {
 			ss.archiveProof(id, proof)
 		}
 	}
-	doc, err := json.Marshal(stateDoc{
-		Turns: ss.st.Turns, Spins: ss.st.Spins, Items: ss.st.Items, Playthroughs: ss.st.Playthroughs,
-		WheelResets: ss.st.WheelResets, NextID: ss.st.NextID, NextSeq: ss.st.NextSeq,
-		PointGrants:  ss.st.PointGrants,
-		LegacyProofs: ss.legacyProofs,
-	})
-	if err != nil {
-		return err
-	}
-	if err := q.SaveEventState(ctx, db.SaveEventStateParams{EventID: ss.ev.ID, State: doc}); err != nil {
+	if err := ss.saveState(ctx); err != nil {
 		return err
 	}
 	if ss.freeze != nil {
@@ -455,6 +456,18 @@ func (s *Service) write(ctx context.Context, slug string, viewer *auth.User, fn 
 		s.live.Publish(ss.ev.ID, live.Message{Kind: "update"})
 	}
 	return nil
+}
+
+func (ss *session) saveState(ctx context.Context) error {
+	doc, err := json.Marshal(stateDoc{
+		Turns: ss.st.Turns, Spins: ss.st.Spins, Items: ss.st.Items, Playthroughs: ss.st.Playthroughs,
+		WheelResets: ss.st.WheelResets, NextID: ss.st.NextID, NextSeq: ss.st.NextSeq,
+		PointGrants: ss.st.PointGrants, LegacyProofs: ss.legacyProofs,
+	})
+	if err != nil {
+		return err
+	}
+	return ss.q.SaveEventState(ctx, db.SaveEventStateParams{EventID: ss.ev.ID, State: doc})
 }
 
 // engineError turns errors of an action into the service errors HTTP maps.

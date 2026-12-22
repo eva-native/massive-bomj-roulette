@@ -184,6 +184,8 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
 
   const setItem = (id: string, patch: Partial<ItemRow>) =>
     setItemRows((m) => ({ ...m, [id]: { ...(m[id] ?? { weight: 1, enabled: true, params: {} }), ...patch } }))
+  const setAllItemsEnabled = (enabled: boolean) =>
+    setItemRows((rows) => Object.fromEntries(Object.entries(rows).map(([id, row]) => [id, { ...row, enabled }])))
   const num = (v: string) => (v === '' ? 0 : Number(v))
 
   const submit = (e: FormEvent) => {
@@ -294,6 +296,10 @@ function SettingsForm({ event, items }: { event: EventDetail; items: ItemDef[] }
 
       <Card id="settings-items" className="flex flex-col gap-4">
         <h2 className="font-semibold">Предметы</h2>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="secondary" onClick={() => setAllItemsEnabled(true)}>Включить всё</Button>
+          <Button type="button" variant="secondary" onClick={() => setAllItemsEnabled(false)}>Отключить всё</Button>
+        </div>
         <p className="text-xs text-muted">
           Вес — относительная частота на колесе. Эффекты, бонусы и дебаффы есть на общем колесе. Ссылка заменяет стандартную иконку предмета.
         </p>
