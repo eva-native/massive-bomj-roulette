@@ -58,7 +58,7 @@ export function BoardTab() {
         {shown.length > 0 && <>
           <div className="hidden overflow-x-auto md:block">
             <table data-compact={compact} className="board-table w-full text-left text-sm">
-              <thead className="bg-[var(--bg-surface-2)] text-xs uppercase text-dim"><tr>
+              <thead className="bg-[var(--bg-surface-2)] text-xs wrap-normal uppercase text-dim"><tr>
                 {['#', 'Участник', 'Текущая игра', 'Игр', 'Ср. оценка', 'Очки'].map((title, index) => <th className={index > 2 ? 'text-right' : undefined} key={title}>{title}</th>)}
               </tr></thead>
               <tbody>{shown.map((row, index) => <tr key={row.player.id} onClick={() => openPlayer(row.player.id)} className="cursor-pointer border-t border-base hover:bg-[var(--bg-hover)]">
