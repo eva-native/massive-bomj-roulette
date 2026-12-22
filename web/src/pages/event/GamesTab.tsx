@@ -30,6 +30,7 @@ export function GamesTab() {
   const [editing, setEditing] = useState<number | null>(null)
   const [query, setQuery] = useState('')
   const [length, setLength] = useState(0)
+  const [submittedBy, setSubmittedBy] = useState('')
   const [selectedPool, setSelectedPool] = useState('')
   const { isJudge, judgeOnly, canWrite, canManage, deadline, closed, limit, mine, atLimit } = useGameSubmissionAccess(event, me?.id, games.data)
   const privateGames = usePrivateGames(event.slug, isJudge ? me?.id : undefined)
@@ -39,9 +40,12 @@ export function GamesTab() {
   const pool = isJudge ? selectedPool : ''
   const catalog = pool ? privateGames : games
   const entries = pool ? catalog.data?.filter((g) => g.specialKey === pool) : catalog.data
+  const submitters = [...new Map(games.data?.map((g) => [g.addedBy, g.addedByName])).entries()]
+    .sort(([, a], [, b]) => a.localeCompare(b, 'ru'))
+  const author = submitters.find(([id]) => String(id) === submittedBy)?.[0]
   const search = query.trim().toLocaleLowerCase('ru')
   const shown = entries?.filter((g) => (g.title.toLocaleLowerCase('ru').includes(search) || g.description?.toLocaleLowerCase('ru').includes(search)) &&
-    (length === 0 || length === durationCategory(g.hltbHours)))
+    (length === 0 || length === durationCategory(g.hltbHours)) && (pool || author === undefined || g.addedBy === author))
 
   return (
     <div className="flex flex-col gap-4">
@@ -53,6 +57,10 @@ export function GamesTab() {
       </nav>}
       <div className="flat-panel flex flex-wrap items-center justify-between gap-3">
         <Input type="search" className="text-xs sm:max-w-64" aria-label="Поиск игры" placeholder="Поиск игры..." value={query} onChange={(e) => setQuery(e.target.value)} />
+        {!pool && <Select className="text-xs sm:max-w-64" aria-label="Фильтр по участнику" value={author ?? ''} onChange={(e) => setSubmittedBy(e.target.value)}>
+          <option value="">Все участники</option>
+          {submitters.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </Select>}
         <div className="flex flex-wrap gap-1.5">
           {lengths.map(({ label, interval }, index) => <button key={label} className="filter-pill" type="button" aria-pressed={index === length} onClick={() => setLength(index)}>
             {label}{interval && <> <span className="font-mono">({interval})</span></>}

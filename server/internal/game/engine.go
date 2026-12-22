@@ -287,6 +287,7 @@ func (r *run) recordSpin(t *Turn, st *Step, wheel WheelKind, sectors []Sector, i
 		it := r.rollItem(t, st, sp)
 		st.Result = it.ID
 	case WheelGames:
+		t.GameSelectionStarted = true
 		st.Result = sp.Picked().ID
 		t.Game = st.Result
 		if sp.Picked().Private {
@@ -319,7 +320,7 @@ func (r *run) itemWheel(t *Turn, kinds ...Kind) []Sector {
 		if v, ok := r.s.Settings.Weights[d.ID]; ok {
 			w = v
 		}
-		if w <= 0 || (d.OncePerPlayer && r.hadItem(t.Player, d.ID)) {
+		if w <= 0 || r.itemLimit(t.Player, d) != nil {
 			continue
 		}
 		out = append(out, Sector{DefID: d.ID, Label: d.Name, Weight: w})
@@ -336,34 +337,55 @@ func (r *run) hadItem(p PlayerID, defID string) bool {
 	return false
 }
 
-// GrantableBonus is the list approved in the rules. These bonuses do not
-// need a roll hook to initialize them.
-func GrantableBonus(defID string) bool {
-	return defID == "reroll" || defID == "parachute"
+func (r *run) itemLimit(player PlayerID, d *Def) error {
+	if d.OncePerPlayer && r.hadItem(player, d.ID) {
+		return fmt.Errorf("%w: участник уже получал «%s»", ErrNotAllowed, d.Name)
+	}
+	if d.ID == "no_step_back" && slices.ContainsFunc(r.s.Items, func(it *Item) bool {
+		return it.Player == player && it.DefID == d.ID &&
+			(it.Placement == PlacePending || r.statusContinues(it))
+	}) {
+		return fmt.Errorf("%w: «%s» ещё действует", ErrNotAllowed, d.Name)
+	}
+	return nil
 }
 
-func (e *Engine) GrantBonus(s *State, judge, player PlayerID, defID string) (*Item, error) {
+// GrantItem initializes an item without a spin or notifying roll listeners.
+func (e *Engine) GrantItem(s *State, judge, player PlayerID, defID string) (*Item, error) {
 	r := e.on(s)
 	if err := r.requireJudge(judge); err != nil {
 		return nil, err
 	}
 	d := e.cat.Def(defID)
-	if d == nil || d.Kind != KindBonus || !GrantableBonus(defID) {
-		return nil, fmt.Errorf("%w: этот бонус нельзя выдать", ErrBadInput)
+	if d == nil || d.Retired {
+		return nil, fmt.Errorf("%w: этот предмет нельзя выдать", ErrBadInput)
 	}
-	if s.Player(player) == nil {
+	if !s.IsParticipant(player) {
 		return nil, ErrUnknownPlayer
 	}
-	weight := d.Weight
-	if w, ok := s.Settings.Weights[defID]; ok {
-		weight = w
+	if err := r.itemLimit(player, d); err != nil {
+		return nil, err
 	}
-	if s.Settings.Disabled[defID] || weight <= 0 || (d.OncePerPlayer && r.hadItem(player, defID)) {
-		return nil, fmt.Errorf("%w: бонус недоступен", ErrNotAllowed)
+	t := s.CurrentTurn(player)
+	if t == nil {
+		return nil, ErrNotYourTurn
 	}
-	it := &Item{ID: s.id(), Seq: s.seq(), DefID: defID, Player: player, Placement: PlacePocket}
-	s.Items = append(s.Items, it)
-	return it, nil
+	if d.Kind != KindBonus && r.gameSelectionStarted(t) {
+		return nil, fmt.Errorf("%w: эффект или дебафф можно выдать только до первой крутки или выбора игры", ErrTooLate)
+	}
+	if defID == "pocket_ace" && r.heldByAnotherPlayer(player, defID) {
+		return nil, fmt.Errorf("%w: «%s» уже в кармане другого игрока", ErrNotAllowed, d.Name)
+	}
+	return r.receiveItem(t, nil, d, 0), nil
+}
+
+func (r *run) gameSelectionStarted(t *Turn) bool {
+	// Older turns have no flag; check their recorded spins and choices.
+	return t.GameSelectionStarted || slices.ContainsFunc(t.Steps, func(st *Step) bool {
+		return st.Done && st.Kind == StepChooseGame
+	}) || slices.ContainsFunc(r.s.Spins, func(sp *Spin) bool {
+		return sp.TurnID == t.ID && sp.Wheel == WheelGames
+	})
 }
 
 // ReviseReport invalidates decisions prepared before a pending report was edited.
@@ -486,9 +508,8 @@ func (r *run) movieWheel(p PlayerID) []Sector {
 
 // --- items -------------------------------------------------------------------------
 
-func (r *run) rollItem(t *Turn, st *Step, sp *Spin) *Item {
-	d := r.e.cat.Def(sp.Picked().DefID)
-	it := &Item{ID: r.s.id(), Seq: r.s.seq(), DefID: d.ID, Player: t.Player, TurnID: t.ID, SpinID: sp.ID}
+func (r *run) receiveItem(t *Turn, st *Step, d *Def, spinID int64) *Item {
+	it := &Item{ID: r.s.id(), Seq: r.s.seq(), DefID: d.ID, Player: t.Player, TurnID: t.ID, SpinID: spinID}
 	r.s.Items = append(r.s.Items, it)
 
 	if d.Kind == KindBonus {
@@ -496,10 +517,17 @@ func (r *run) rollItem(t *Turn, st *Step, sp *Spin) *Item {
 	} else {
 		it.Placement = PlacePending
 	}
-
 	if h, ok := d.Impl.(Roller); ok {
-		h.Roll(r.ctx(it, t), newTurnOps(r, t, st, it), r.self(it, 0))
+		ops := newTurnOps(r, t, st, it)
+		ops.fromGrant = spinID == 0
+		h.Roll(r.ctx(it, t), ops, r.self(it, 0))
 	}
+	return it
+}
+
+func (r *run) rollItem(t *Turn, st *Step, sp *Spin) *Item {
+	d := r.e.cat.Def(sp.Picked().DefID)
+	it := r.receiveItem(t, st, d, sp.ID)
 
 	// Tell items that listen for later rolls («Подарок судьбы»).
 	for _, other := range r.s.Items {
@@ -633,21 +661,25 @@ func (r *run) maybeFinalizeGame(t *Turn, st *Step) {
 	}
 }
 
-// statusContinues reports whether a multi-game item from an earlier game
-// also works on the next one.
+// statusContinues reports whether an attached multi-game item has not yet
+// reached the end of its chain. A reported outcome only counts once confirmed.
 func (r *run) statusContinues(it *Item) bool {
 	d := r.def(it)
-	if !d.multiGame() || it.Placement != PlaceAttached || len(it.Chain) == 0 || len(it.Chain) >= d.lifetime() {
+	if !d.multiGame() || it.Placement != PlaceAttached || len(it.Chain) == 0 {
 		return false
 	}
-	if d.EndsOnDrop {
-		for _, id := range it.Chain {
-			if pt := r.s.Playthrough(id); pt != nil && pt.Outcome == OutcomeDropped {
-				return false
-			}
+	n := 0
+	for _, id := range it.Chain {
+		pt := r.s.Playthrough(id)
+		if pt == nil || !pt.Confirmed || pt.Outcome == OutcomeTech {
+			continue
 		}
+		if d.EndsOnDrop && pt.Outcome == OutcomeDropped {
+			return false
+		}
+		n++
 	}
-	return true
+	return n < d.lifetime()
 }
 
 func (r *run) callAttach(it *Item, t *Turn, st *Step) {
@@ -812,6 +844,7 @@ func (e *Engine) Choose(s *State, actor PlayerID, stepID, choice int64) error {
 		}
 		st.Options = options
 		st.Result = choice
+		t.GameSelectionStarted = true
 		t.Game = choice
 		r.finishStep(st)
 		r.maybeFinalizeGame(t, st)
@@ -987,13 +1020,22 @@ func (e *Engine) InputLocked(s *State, itemID int64) bool {
 	return e.on(s).def(it).NeedsConfirm && (it.Confirmed || it.Submitted)
 }
 
-// SetInput fills an item's input fields. Player fields belong to the item's
-// owner (or a judge), judge fields to judges. Changing input resets the
-// judge's confirmation.
+// SetInput submits the player's own fields, even if the player is also a judge.
 func (e *Engine) SetInput(s *State, actor PlayerID, itemID int64, values map[string]any) error {
+	return e.setInput(s, actor, itemID, values, false)
+}
+
+// EditItemInput lets a judge explicitly correct an item's fields.
+func (e *Engine) EditItemInput(s *State, judge PlayerID, itemID int64, values map[string]any) error {
+	if !s.IsJudge(judge) {
+		return ErrNotJudge
+	}
+	return e.setInput(s, judge, itemID, values, true)
+}
+
+func (e *Engine) setInput(s *State, actor PlayerID, itemID int64, values map[string]any, judge bool) error {
 	r := e.on(s)
 	it := s.Item(itemID)
-	judge := s.IsJudge(actor)
 	if it == nil || it.Placement == PlaceVoided || actor != it.Player && !judge {
 		return fmt.Errorf("%w: предмет не найден", ErrNotAllowed)
 	}
@@ -1004,7 +1046,7 @@ func (e *Engine) SetInput(s *State, actor PlayerID, itemID int64, values map[str
 	if _, step := MovieReportStep(s, it); step != nil {
 		return fmt.Errorf("%w: отправьте отзыв о фильме через шаг «Просмотр фильма»", ErrNotAllowed)
 	}
-	if !judge && d.NeedsConfirm && (it.Confirmed || it.Submitted) {
+	if !judge && e.InputLocked(s, itemID) {
 		return fmt.Errorf("%w: уже отправлено судье, ждите решения", ErrNotAllowed)
 	}
 	clean := map[string]any{}
@@ -1034,8 +1076,10 @@ func (e *Engine) SetInput(s *State, actor PlayerID, itemID int64, values map[str
 			it.Input[k] = v
 		}
 	}
-	if actor == it.Player {
+	if !judge {
 		fillUnticked(d, it)
+	} else if d.NeedsConfirm && it.Confirmed {
+		it.Submitted = true // a judge correction doesn't reopen the player's form
 	}
 	it.Confirmed, it.Rejected = false, false
 	it.RejectReason = ""

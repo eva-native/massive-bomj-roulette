@@ -23,6 +23,11 @@ func (s *Service) TrackPoints(ctx context.Context, q *db.Queries, slug string, a
 		if err != nil {
 			return err
 		}
+		if kind == "settings" && current.dirty {
+			if err := current.saveState(ctx); err != nil {
+				return err
+			}
+		}
 		entry := activity{}
 		entry.setPointChanges(before, game.Totals(s.eng.Score(current.st)))
 		if len(entry.changes) == 0 {

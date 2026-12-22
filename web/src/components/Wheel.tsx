@@ -1,11 +1,12 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import type { Sector } from '@/api/types.gen'
 import { forgetBroken, markBroken, useBrokenImages } from '@/lib/brokenImages'
 import { cn } from '@/lib/cn'
 import { itemEmoji, itemPicture, kindEmoji } from '@/lib/items'
 import { plural } from '@/lib/plural'
-import { angleOf, chance, ICON_RADIUS, LABEL_OUTER, labelColor, labelPlan, sectorAt, slices, WHEEL_R as R, WHEEL_SIZE as SIZE, type LabelPlan, type Slice } from '@/lib/wheel'
+import { chance, ICON_RADIUS, LABEL_OUTER, labelColor, labelPlan, slices, WHEEL_R as R, WHEEL_SIZE as SIZE, type LabelPlan, type Slice } from '@/lib/wheel'
 import { ItemIcon } from './ItemIcon'
+import { WheelTicker } from './WheelTicker'
 
 const TURNS = 6 // full turns before stopping
 
@@ -111,7 +112,7 @@ export function Wheel({
   return (
     <div className={cn('mx-auto w-full max-w-80', className)}>
       {/* Only a spinning wheel has the line, so a wheel at rest and the overlay keep their layout. */}
-      {ticker && spinning && <Ticker rotor={rotor} parts={parts} turning={turning} icons={icons} />}
+      {ticker && spinning && <WheelTicker rotor={rotor} parts={parts} turning={turning} icons={icons} />}
       <div ref={frame} role="img" aria-label={`${name}, ${sectors.length} ${plural(sectors.length, 'сектор', 'сектора', 'секторов')}`}>
         <svg viewBox={`0 0 ${SIZE} ${SIZE}`} className="w-full">
           <g
@@ -198,56 +199,6 @@ function SectorMarks({ parts, plan, icons }: { parts: Slice[]; plan: LabelPlan; 
     )
   })
 }
-
-/**
- * The sector passing under the pointer while the wheel turns, read from the
- * rotor's live rotation on every frame. Labels do not fit on a dense wheel
- * (a game wheel of a hundred titles), so this line is what can be read. It
- * empties at the stop: the page shows the result itself. Kept out of the
- * wheel's render, so its updates do not redraw the sectors.
- */
-const Ticker = memo(function Ticker({
-  rotor,
-  parts,
-  turning,
-  icons,
-}: {
-  rotor: RefObject<SVGGElement | null>
-  parts: Slice[]
-  turning: boolean
-  icons?: Record<string, string>
-}) {
-  const [pointed, setPointed] = useState<number | null>(null)
-
-  useEffect(() => {
-    const el = rotor.current
-    if (!turning || !el) return
-    let frame = 0
-    const read = () => {
-      const angle = angleOf(getComputedStyle(el).transform)
-      setPointed(sectorAt(parts, angle ?? 0))
-      frame = requestAnimationFrame(read)
-    }
-    frame = requestAnimationFrame(read)
-    return () => {
-      cancelAnimationFrame(frame)
-      setPointed(null)
-    }
-  }, [rotor, parts, turning])
-
-  const sector = pointed === null ? undefined : parts[pointed]?.sector
-  // Screen readers get the result from the page; this line changes many times a second.
-  return (
-    <div aria-hidden data-testid="wheel-ticker" className="mb-1 flex h-8 items-center justify-center gap-2 text-lg font-semibold">
-      {sector && (
-        <>
-          {sector.defId && <ItemIcon defId={sector.defId} kind={sector.kind} icons={icons} size="sm" />}
-          <span className="truncate">{sector.label}</span>
-        </>
-      )}
-    </div>
-  )
-})
 
 /** The list of sectors with their chance, for wheels that do not show every name in full. Sorted by name: the wheel itself is shuffled. */
 function Legend({ parts, icons }: { parts: Slice[]; icons?: Record<string, string> }) {

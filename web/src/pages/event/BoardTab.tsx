@@ -58,11 +58,11 @@ export function BoardTab() {
         {shown.length > 0 && <>
           <div className="hidden overflow-x-auto md:block">
             <table data-compact={compact} className="board-table w-full text-left text-sm">
-              <thead className="bg-[var(--bg-surface-2)] text-xs uppercase text-dim"><tr>
+              <thead className="bg-[var(--bg-surface-2)] text-xs wrap-normal uppercase text-dim"><tr>
                 {['#', 'Участник', 'Текущая игра', 'Игр', 'Ср. оценка', 'Очки'].map((title, index) => <th className={index > 2 ? 'text-right' : undefined} key={title}>{title}</th>)}
               </tr></thead>
               <tbody>{shown.map((row, index) => <tr key={row.player.id} onClick={() => openPlayer(row.player.id)} className="cursor-pointer border-t border-base hover:bg-[var(--bg-hover)]">
-                <td className="font-mono text-xs text-dim">{index + 1}</td>
+                <td className="font-mono text-xs whitespace-nowrap text-dim">{index + 1}</td>
                 <td className="font-semibold"><button type="button" className="inline-flex items-center gap-2" onClick={(event) => { event.stopPropagation(); openPlayer(row.player.id) }}><Avatar name={row.player.name} url={row.player.avatarUrl} size="sm" />{row.player.name}</button></td>
                 <td className="text-xs text-sub">{row.playing || '—'}</td>
                 <td className="text-right font-mono text-xs">{row.completed}</td>
@@ -74,7 +74,7 @@ export function BoardTab() {
           <div className="divide-y divide-[var(--border-base)] md:hidden">
             {shown.map((row, index) => <button key={row.player.id} type="button" className="flex w-full items-center justify-between gap-3 p-3.5 text-left hover:bg-[var(--bg-hover)]" onClick={() => openPlayer(row.player.id)}>
               <span className="flex min-w-0 items-center gap-3">
-                <span className="w-5 shrink-0 font-mono text-xs text-dim">#{index + 1}</span>
+                <span className="min-w-[3ch] shrink-0 font-mono text-xs whitespace-nowrap text-dim">#{index + 1}</span>
                 <Avatar name={row.player.name} url={row.player.avatarUrl} size="sm" />
                 <span className="min-w-0"><strong className="block truncate text-sm">{row.player.name}</strong><span className="block truncate text-xs text-sub">{row.playing || '—'}</span></span>
               </span>

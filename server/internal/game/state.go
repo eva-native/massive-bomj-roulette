@@ -119,6 +119,8 @@ type Step struct {
 	// CreatedBy is the item that added this step; 0 for steps of the turn itself.
 	CreatedBy   int64
 	CreatedSeq  int64
+	FromGrant   bool `json:",omitempty"` // added on grant, independently of any preceding spin
+	Skipped     bool `json:",omitempty"` // item wheel or choice had no eligible sectors
 	Done        bool
 	DoneSeq     int64
 	ChoiceBy    int64     `json:",omitempty"`
@@ -140,6 +142,8 @@ type Turn struct {
 	// Game is the current game of the turn: the last game spin result, unless
 	// an item set another one.
 	Game int64
+	// GameSelectionStarted closes the window for judge grants even after a reroll.
+	GameSelectionStarted bool `json:",omitempty"`
 	// Playthrough is created once the game is final.
 	Playthrough int64
 	// Carried lists items moved here from a technically dropped game. They
@@ -393,10 +397,10 @@ func (s *State) CurrentTurn(p PlayerID) *Turn {
 	return cur
 }
 
-// CurrentStep returns the first step of the turn that is not done.
+// CurrentStep returns the first unfinished, unskipped step in the saved turn.
 func (t *Turn) CurrentStep() *Step {
 	for _, st := range t.Steps {
-		if !st.Done {
+		if !st.Done && !st.Skipped {
 			return st
 		}
 	}

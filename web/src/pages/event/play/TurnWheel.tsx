@@ -38,7 +38,7 @@ export function TurnWheel({ slug, settings, view, active, games, roll, pending, 
         <span className="font-mono text-xs text-sub">Секторов: {sectors.length}</span>
       </header>
       <FlatWheel sectors={sectors} name={title} target={roll?.result.result}
-        spinning={Boolean(roll)} seconds={wheelSeconds(settings, kind)} onStop={onStop} />
+        spinning={Boolean(roll)} seconds={wheelSeconds(settings, kind)} icons={settings.icons} onStop={onStop} />
       {canSpin && <div className="flex justify-center border-t border-base pt-3">
         <Button data-spin-trigger disabled={busy || weight <= 0} onClick={() => onSpin(step.id)}>{pending ? 'Крутим…' : 'Крутить колесо'}</Button>
       </div>}

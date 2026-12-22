@@ -52,16 +52,22 @@ describe('ItemIcon', () => {
 
   it.each([
     ['opaaa', 'effect'],
+    ['jester', 'effect'],
     ['parachute', 'bonus'],
+    ['wiki', 'bonus'],
     ['scary', 'drop'],
+    ['self_sufficient', 'drop'],
+    ['vlad', 'drop'],
+    ['shutdown', 'drop'],
+    ['ost', 'drop'],
   ])('uses the bundled picture for %s without an override', (defId, kind) => {
     const { container } = render(<ItemIcon defId={defId} kind={kind} />)
     expect(container.querySelector('img')).toHaveAttribute('src', expect.stringMatching(`/${defId}\\.webp$`))
   })
 
   it('uses the emoji for items without a bundled picture', () => {
-    render(<ItemIcon defId="jester" kind="effect" />)
-    expect(screen.getByText('🃏')).toBeInTheDocument()
+    render(<ItemIcon defId="reflex" kind="effect" />)
+    expect(screen.getByText('⚡')).toBeInTheDocument()
   })
 })
 

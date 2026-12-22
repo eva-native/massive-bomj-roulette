@@ -179,9 +179,9 @@ function useEventAction<V>(slug: string, fn: (v: V) => Promise<void>) {
   return useMutation({ mutationFn: fn, onSuccess: () => refresh() })
 }
 
-export function useItemInput(slug: string) {
+export function useItemInput(slug: string, asJudge: boolean) {
   return useEventAction(slug, ({ itemId, values }: { itemId: number; values: Record<string, unknown> }) =>
-    api<void>(`${base(slug)}/items/${itemId}/input`, { method: 'POST', json: { values } }),
+    api<void>(`${base(slug)}/items/${itemId}/input`, { method: asJudge ? 'PATCH' : 'POST', json: { values } }),
   )
 }
 

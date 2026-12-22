@@ -214,21 +214,33 @@ func (s *Service) Use(ctx context.Context, slug string, viewer *auth.User, itemI
 	})
 }
 
-// Input fills an item's fields. The owner fills player fields; judges fill
-// judge fields (and may correct the owner's).
+// Input submits the owner's fields in their role as player.
 func (s *Service) Input(ctx context.Context, slug string, viewer *auth.User, itemID int64, values map[string]any) error {
+	return s.itemInput(ctx, slug, viewer, itemID, values, false)
+}
+
+// EditItemInput is an explicit judge action.
+func (s *Service) EditItemInput(ctx context.Context, slug string, viewer *auth.User, itemID int64, values map[string]any) error {
+	return s.itemInput(ctx, slug, viewer, itemID, values, true)
+}
+
+func (s *Service) itemInput(ctx context.Context, slug string, viewer *auth.User, itemID int64, values map[string]any, asJudge bool) error {
+	require, set := requirePlayer, s.eng.SetInput
+	if asJudge {
+		require, set = requireJudgeAction, s.eng.EditItemInput
+	}
 	return s.write(ctx, slug, viewer, func(ss *session) error {
-		if err := requireMember(ss); err != nil {
+		if err := require(ss); err != nil {
 			return err
 		}
 		it := ss.st.Item(itemID)
 		if it == nil {
 			return events.ErrNotFound
 		}
-		if err := s.eng.SetInput(ss.st, ss.viewerID(), itemID, values); err != nil {
+		if err := set(ss.st, ss.viewerID(), itemID, values); err != nil {
 			return err
 		}
-		if ss.viewerID() == it.Player {
+		if !asJudge {
 			ss.log("input", "%s заполняет «%s»", ss.name(it.Player), s.def(it.DefID).Name)
 		} else {
 			ss.log("input", "Судья %s заполняет «%s» у %s", ss.name(ss.viewerID()), s.def(it.DefID).Name, ss.name(it.Player))

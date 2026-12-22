@@ -150,6 +150,40 @@ describe('events', () => {
       },
     })
   })
+
+  it('toggles all three item kinds in the draft and keeps weights, parameters and icons', async () => {
+    const backend = fakeBackend({ me: admin, items: [
+      ...items,
+      { ...items[1]!, id: 'retro_vibe', name: 'Ретро', kind: 'drop' },
+    ] })
+    backend.addEvent('lbr', 'ЛБР', admin)
+    vi.stubGlobal('fetch', backend.fetch)
+    const user = userEvent.setup()
+    renderApp('/e/lbr/settings')
+    fireEvent.change(await screen.findByLabelText('Вес «Зарплата»'), { target: { value: '0' } })
+    fireEvent.change(screen.getByLabelText(/^Очки/), { target: { value: '7' } })
+    fireEvent.change(screen.getByLabelText('Иконка «Зарплата»'), { target: { value: 'https://example.com/image.png' } })
+
+    await user.click(screen.getByRole('button', { name: 'Отключить всё' }))
+    const switches = ['Зарплата', 'Парашют', 'Ретро'].map((name) => screen.getByRole('checkbox', { name }))
+    switches.forEach((checkbox) => expect(checkbox).not.toBeChecked())
+    expect(backend.requests.some((r) => r.method === 'PATCH')).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await screen.findByText('Сохранено')
+
+    await user.click(screen.getByRole('button', { name: 'Включить всё' }))
+    switches.forEach((checkbox) => expect(checkbox).toBeChecked())
+    expect(backend.requests.filter((r) => r.method === 'PATCH')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await screen.findByText('Сохранено')
+    const saved = backend.requests.filter((r) => r.method === 'PATCH')
+    expect(saved).toHaveLength(2)
+    for (const [index, disabled] of [['opaaa', 'parachute', 'retro_vibe'], []].entries()) {
+      expect(saved[index]?.body).toMatchObject({
+        settings: { disabled, weights: { opaaa: 0 }, params: { opaaa: { points: 7 } }, icons: { opaaa: 'https://example.com/image.png' } },
+      })
+    }
+  })
 })
 
 describe('item pictures in the settings', () => {

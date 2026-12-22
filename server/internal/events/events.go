@@ -434,7 +434,7 @@ func (s *Service) Items(ctx context.Context, slug string) ([]api.ItemDef, error)
 		item := api.ItemDef{
 			ID: d.ID, Name: d.Name, Concept: d.Concept, Kind: string(d.Kind),
 			DefaultWeight: d.Weight, Weight: w, Enabled: !slices.Contains(settings.Disabled, d.ID),
-			Grantable:    game.GrantableBonus(d.ID) && w > 0 && !slices.Contains(settings.Disabled, d.ID),
+			Grantable:    true,
 			SpecialGames: []api.SpecialGame{},
 		}
 		for _, sg := range d.SpecialGames {

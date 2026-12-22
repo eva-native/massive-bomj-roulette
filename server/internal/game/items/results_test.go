@@ -8,7 +8,11 @@ import (
 
 func (sc *scenario) input(actor game.PlayerID, it *game.Item, values map[string]any) {
 	sc.t.Helper()
-	if err := sc.e.SetInput(sc.s, actor, it.ID, values); err != nil {
+	set := sc.e.SetInput
+	if actor == sc.judge {
+		set = sc.e.EditItemInput
+	}
+	if err := set(sc.s, actor, it.ID, values); err != nil {
 		sc.t.Fatalf("input %s: %v", it.DefID, err)
 	}
 }

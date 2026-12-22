@@ -150,6 +150,9 @@ func TestNoStepBackThreeCompletions(t *testing.T) {
 	sc.play(a, game.OutcomeCompleted, 10)
 	for _, g := range []string{"G2", "G3"} {
 		sc.roundTrip()
+		if slices.Contains(sc.wheel(a), "no_step_back") {
+			t.Fatalf("chain still active before %s", g)
+		}
 		sc.clearItemSpins(a)
 		sc.spin(a, g)
 		sc.play(a, game.OutcomeCompleted, float64(sc.game(g).HLTB))
@@ -157,10 +160,15 @@ func TestNoStepBackThreeCompletions(t *testing.T) {
 	// 3 completions with a record each, plus 30% of 17+29+32=78 → 23.
 	sc.expectTotal(a, 17+rec+29+rec+32+rec+23)
 
+	first := sc.item(a, "no_step_back")
+	sc.spin(a, "no_step_back")
 	sc.clearItemSpins(a)
 	sc.spin(a, "G4")
-	if n := len(sc.item(a, "no_step_back").Chain); n != 3 {
+	if n := len(first.Chain); n != 3 {
 		t.Fatalf("chain has %d games, want 3 (the 4th game is outside)", n)
+	}
+	if got := sc.item(a, "no_step_back").Chain; !slices.Equal(got, []int64{sc.playthrough(a).ID}) {
+		t.Fatalf("second chain = %v, want only G4", got)
 	}
 }
 
@@ -179,11 +187,39 @@ func TestNoStepBackDropEndsTheChain(t *testing.T) {
 	sc.play(a, game.OutcomeDropped, 5)
 	sc.expectTotal(a, 17+rec-29) // −100% instead of −50%
 
+	first := sc.item(a, "no_step_back")
+	if _, err := sc.e.GrantItem(sc.s, sc.judge, a, "no_step_back"); err != nil {
+		t.Fatalf("the confirmed drop ended the old chain: %v", err)
+	}
 	sc.spin(a, "self_sufficient")
 	sc.spin(a, "G3")
-	if n := len(sc.item(a, "no_step_back").Chain); n != 2 {
+	if n := len(first.Chain); n != 2 {
 		t.Fatalf("chain has %d games, want 2 (the drop ended it)", n)
 	}
+}
+
+func TestNoStepBackUnavailableBeforeAttachment(t *testing.T) {
+	sc := newScenario(t)
+	a, b := sc.player("Алиса"), sc.player("Боб")
+	sc.spin(a, "pick_item")
+	sc.spin(a, "no_step_back")
+	if slices.Contains(sc.wheel(a), "no_step_back") || !slices.Contains(sc.wheel(b), "no_step_back") {
+		t.Fatal("wheel did not exclude the pending effect only for its owner")
+	}
+	sc.mustUse(a, "pick_item")
+	st := sc.step(a)
+	option := int64(slices.Index(st.ItemChoices, "no_step_back") + 1)
+	if _, ok := sc.e.ItemOptions(sc.s, sc.s.CurrentTurn(a), st)[option]; ok {
+		t.Fatal("pending effect offered for manual choice")
+	}
+	expectErr(t, sc.e.Choose(sc.s, a, st.ID, option), game.ErrNotAllowed)
+	_, err := sc.e.GrantItem(sc.s, sc.judge, a, "no_step_back")
+	expectErr(t, err, game.ErrNotAllowed)
+	if _, err := sc.e.UndoLastStep(sc.s, sc.judge, a); err != nil {
+		t.Fatal(err)
+	}
+	sc.roundTrip()
+	sc.spin(a, "no_step_back") // the cancelled roll does not count
 }
 
 func TestParachuteCancelsNoStepBackPenalty(t *testing.T) {
